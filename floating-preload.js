@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld('floatingBridge',Object.freeze({
   lock:locked=>ipcRenderer.invoke('lyrics:lock',!!locked),
   resize:height=>ipcRenderer.invoke('lyrics:resize',height),
   setShape:rects=>ipcRenderer.send('lyrics:shape',rects),
-  dragBegin:()=>ipcRenderer.send('lyrics:drag-begin'),
+  dragBegin:frame=>ipcRenderer.send('lyrics:drag-begin',frame),
   dragMove:()=>ipcRenderer.send('lyrics:drag-move'),
   dragEnd:()=>ipcRenderer.send('lyrics:drag-end'),
   showMenu:()=>ipcRenderer.send('lyrics:context-menu'),

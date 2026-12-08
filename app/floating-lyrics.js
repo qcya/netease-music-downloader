@@ -72,26 +72,40 @@ function paint(){
 // Do not use -webkit-app-region:drag: Windows suppresses right-click in draggable areas.
 // Cursor position is read by the main process, and the entire transparent overlay is draggable.
 let dragging=false,locked=false;
-function endDrag(){if(!dragging)return;dragging=false;window.floatingBridge.dragEnd();}
+function endDrag(){if(!dragging)return;dragging=false;$('drag-outline').hidden=true;window.floatingBridge.dragEnd();}
+function dragOutline(){
+ const rects=textShape();
+ if(!rects.length)return null;
+ const x=Math.max(4,Math.min(...rects.map(r=>r.x))+22),y=Math.max(4,Math.min(...rects.map(r=>r.y))+24);
+ const right=Math.min(innerWidth-4,Math.max(...rects.map(r=>r.x+r.width))-22);
+ const bottom=Math.min(innerHeight-4,Math.max(...rects.map(r=>r.y+r.height))-24);
+ const rect={x,y,width:right-x,height:bottom-y};
+ if(rect.width<=0||rect.height<=0)return null;
+ const outline=$('drag-outline');
+ for(const [key,value] of Object.entries({left:x,top:y,width:rect.width,height:rect.height}))outline.style[key]=value+'px';
+ outline.hidden=false;
+ return rect;
+}
 document.body.addEventListener('pointerdown',event=>{
-  if(event.button!==0||locked)return;
+  if(event.button!==0||locked||dragging||$('widget').hidden)return;
   dragging=true;
   document.getSelection()?.removeAllRanges(); // Prevent selection highlight strips during overlay dragging.
   document.body.setPointerCapture?.(event.pointerId);
-  window.floatingBridge.dragBegin();
+  window.floatingBridge.dragBegin(dragOutline());
 });
 document.body.addEventListener('pointermove',event=>{
   if(dragging&&event.buttons&1)window.floatingBridge.dragMove();
 });
 document.body.addEventListener('pointerup',endDrag);
 document.body.addEventListener('pointercancel',endDrag);
+document.body.addEventListener('lostpointercapture',endDrag);
 window.addEventListener('blur',endDrag);
 document.body.addEventListener('contextmenu',event=>{
   event.preventDefault();if(locked)return;endDrag();window.floatingBridge.showMenu();
 });
 window.floatingBridge.onText(info=>{if(info&&info.line===lastInfo.line&&JSON.stringify(info.words)===JSON.stringify(lastInfo.words))info.words=lastInfo.words;lastInfo=info||lastInfo;paint()});
 window.floatingBridge.onSettings(next=>{prefs=next;locked=!!next?.mouseThrough;paint()});
-window.floatingBridge.onLocked(value=>{locked=!!value;$('widget').dataset.locked=String(locked)});
+window.floatingBridge.onLocked(value=>{locked=!!value;if(locked)endDrag();$('widget').dataset.locked=String(locked)});
 window.addEventListener('resize',measure);
 new ResizeObserver(measure).observe($('widget'));
 document.fonts?.ready.then(paint).catch(()=>{});

@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../app/netease-hub.js'),'utf8');
 class Element{
@@ -14,7 +14,7 @@ class Element{
  querySelector(s){if(s==='.sheet-heading h2')return this.querySelector('.sheet-heading')?.children.find(c=>c.tag==='h2');return this.querySelectorAll(s)[0]||null;}
  showModal(){this.open=true;}close(){this.open=false;this.listeners?.close?.();}click(){return this.onclick?.();}
 }
-const flush=async()=>{for(let i=0;i<10;i++)await Promise.resolve();};
+const flush=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
 function setup(respond,initialStatus=async()=>({loggedIn:false})){const panel=new Element('main'),tabs=new Element('nav'),account=new Element('button'),volume=new Element('div'),player=new Element('div'),seek=new Element('input'),body=new Element('body');panel.append(tabs,account,volume,player,seek);body.append(panel);const calls=[];let changed,play=null;
  const bridge={neteaseRequest:async(op,args)=>{calls.push([op,args]);return respond(op,args);},accountStatus:initialStatus,onAccountStatus:cb=>{changed=cb;},panelAction(){}};
  const host={state:()=>({track:null}),cover:u=>u||'../assets/avatar.png',status(){},show(){},play:(...args)=>{play=args;},download:async()=>({ok:true}),next(){}};
@@ -43,8 +43,8 @@ test('downloaded rows preserve local objects and remain playable through account
 test('empty downloads explains folder placement without requesting login or network',async()=>{
  const ui=setup(()=>{throw Error('No network expected');});ui.host.downloadedTracks=async()=>[];ui.host.openDownloads=()=>{};await flush();await ui.views.downloads();assert.match(ui.sheet.querySelector('.empty').textContent,/将音乐放入下载目录/);assert.equal(ui.calls.length,0);
 });
-test('official FM extends the playback queue and discards extension after logout',async()=>{
- let page=0;const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:op==='fm'?{data:[{id:++page,name:'FM '+page}]}:{});await flush();ui.change({loggedIn:true,userId:'7'});await flush();await ui.views.open('私人 FM');await ui.sheet.querySelector('.row-play').click();assert.equal(ui.play[0][0].id,'1');const extend=ui.play[2].extendQueue;let queued=null;await extend({direction:1,isCurrent:()=>true,updateQueue:pool=>{queued=pool;return true;}});assert.deepEqual(queued.map(s=>s.id),['1','2']);assert.equal(queued[1].key,'online:2');ui.change({loggedIn:false});const calls=ui.calls.length;assert.equal(await extend({direction:1,isCurrent:()=>true,updateQueue:()=>{throw Error('Must not update');}}),false);assert.equal(ui.calls.length,calls);
+test('official FM fills twelve unique recommendations, extends the playback queue and discards extension after logout',async()=>{
+ let page=0;const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:op==='fm'?{data:[{id:page||1,name:'Duplicate'},...Array.from({length:2},()=>({id:++page,name:'FM '+page}))]}:{});await flush();ui.change({loggedIn:true,userId:'7'});await flush();await ui.views.open('私人 FM');await ui.sheet.querySelector('.row-play').click();assert.deepEqual(Array.from(ui.play[0],s=>s.id),Array.from({length:12},(_,i)=>String(i+1)));const extend=ui.play[2].extendQueue;let queued=null;await extend({direction:1,isCurrent:()=>true,updateQueue:pool=>{queued=pool;return true;}});assert.deepEqual(Array.from(queued,s=>s.id),Array.from({length:24},(_,i)=>String(i+1)));assert.equal(queued[1].key,'online:2');ui.change({loggedIn:false});const calls=ui.calls.length;assert.equal(await extend({direction:1,isCurrent:()=>true,updateQueue:()=>{throw Error('Must not update');}}),false);assert.equal(ui.calls.length,calls);
 });
 test('account notification does not strand a pending public home',async()=>{
  const releases=[];const ui=setup(op=>['popular','personalized'].includes(op)?new Promise(r=>releases.push(r)):{playlist:[]});await flush();const opening=ui.views.home();assert.ok(ui.sheet.querySelector('.netease-loading'));ui.change({loggedIn:false});for(const release of releases)release({playlists:[list('public','99')]});await opening;assert.equal(ui.sheet.querySelector('.netease-loading'),null);assert.equal(ui.sheet.querySelectorAll('.netease-card').length,1);
@@ -78,7 +78,7 @@ test('liked playlist uses authenticated account IDs even when anonymous playlist
  assert.ok(row.querySelector('.mu-cloud-create'));
  await row.children[0].click();
  assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:42');
- assert.equal(ui.calls.filter(([op])=>op==='playlist').length,0);
+ assert.ok(ui.calls.some(([op,args])=>op==='playlist'&&args.authenticated&&args.id==='10'));
 });
 test('the sidebar creates a cloud playlist and adds it to the account list',async()=>{
  const ui=setup((op,args)=>{

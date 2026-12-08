@@ -13,3 +13,5 @@ html *,body *{-webkit-user-select:none!important;user-select:none!important}
 .translate{font-size:var(--translated-size);font-weight:560;line-height:1.27;letter-spacing:0;margin-top:2px;-webkit-text-stroke:calc(var(--outline-width) * .55) var(--outline);paint-order:stroke fill}
 .caption[hidden]{display:none!important}
 :focus,:focus-visible{outline:0!important}
+#drag-outline{position:absolute;pointer-events:none;z-index:1;border:1px dashed #fffd;border-radius:9px;box-shadow:0 0 6px #ffffff70,inset 0 0 4px #ffffff40}
+#drag-outline[hidden]{display:none}

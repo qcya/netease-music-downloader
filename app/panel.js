@@ -4,7 +4,7 @@
  let startupInteraction=false;document.addEventListener('click',()=>{startupInteraction=true;},{capture:true,once:true});
  let settings=null,tab='local',files=[],categories={categories:[],assignments:{},order:[]},lists=[],rows=[],searchPage=1,total=0,batch=0,loadSerial=0,lyrics=[],lyricIndex=-1,currentHeight=740,lastTrackKey='',lastPlaying=false,lastBusy=false,mutedVolume=.75,libraryChoice='all';
  let discoveryPage=1,discoverySongsPage=1,activeDiscovery=null,discoveryList=[],discoveryHasMore=false,selectedLocalPlaylistId=null;
- const availability=new Map(),availabilityVersions=new Map(),tasks=new Map(),localArtwork=new Map(),localSongIds=new Map(),localFileVersions=new Map(),coverPending=new Set(),expandedPlaylists=new Set();let seeking=false,taskRenderTimer=null,myPlaylists=[],selection=null,availabilityRevision=0,availabilityProbePending=false;
+ const availability=new Map(),availabilityVersions=new Map(),tasks=new Map(),localArtwork=new Map(),localSongIds=new Map(),localDurations=new Map(),localFileVersions=new Map(),coverPending=new Set(),expandedPlaylists=new Set();let seeking=false,taskRenderTimer=null,myPlaylists=[],selection=null,availabilityRevision=0,availabilityProbePending=false;
  const sheet=document.querySelector('.panel');let slide=null;
  bridge.onOverlayVisibility?.(({visible})=>document.body.classList.toggle('power-idle',!visible));
  bridge.onPanelReveal(({progress,animate,anchor})=>{
@@ -50,7 +50,7 @@
  const clean=name=>String(name||'').replace(/\s*\[歌单\]/g,'').replace(/\s*\[\d+\](?=\.[^.]+$)/,'').replace(/\.[^.]+$/,'');
  const time=n=>{n=Math.max(0,Math.floor(n||0));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');};
  const coverURL=url=>{if(typeof url==='string'&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url)&&url.length<1400000)return url;try{const u=new URL(url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||!/(^|\.)music\.(126|163)\.net$/.test(u.hostname))return '../assets/avatar.png';u.protocol='https:';return u.href;}catch{return '../assets/avatar.png';}};
- const localRow=f=>({key:'local:'+f.name,local:true,file:f.name,id:localSongIds.get(f.name)||/\[(\d{1,20})\]\.[^.]+$/.exec(f.name)?.[1]||null,name:clean(f.name),artists:'本地音乐',cover_url:localArtwork.get(f.name)||'',conflict:f.conflict});
+ const localRow=f=>({key:'local:'+f.name,local:true,file:f.name,id:localSongIds.get(f.name)||/\[(\d{1,20})\]\.[^.]+$/.exec(f.name)?.[1]||null,name:clean(f.name),artists:'本地音乐',cover_url:localArtwork.get(f.name)||'',duration_seconds:localDurations.get(f.name),conflict:f.conflict});
  const onlineRow=s=>({...s,key:'online:'+s.id,id:String(s.id),local:false});
  const element=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
  function promptDialog(title,{message='',value='',choices=null,maxLength=32}={}){
@@ -183,8 +183,8 @@
  }
  async function refreshLocal(){
   const [newFiles,data]=await Promise.all([bridge.listFiles(),bridge.userPlaylistsList().catch(()=>({playlists:[]}))]);files=newFiles;myPlaylists=data.playlists;
-  const live=new Set();for(const f of files){live.add(f.name);const version=JSON.stringify([f.directory,f.size,f.mtimeMs,f.conflict]);if(localFileVersions.has(f.name)&&localFileVersions.get(f.name)!==version){localArtwork.delete(f.name);localSongIds.delete(f.name);}localFileVersions.set(f.name,version);const id=/\[(\d{1,20})\]\.[^.]+$/.exec(f.name)?.[1];if(id)localSongIds.set(f.name,id);}
-  for(const name of localFileVersions.keys())if(!live.has(name)){localFileVersions.delete(name);localArtwork.delete(name);localSongIds.delete(name);}
+  const live=new Set();for(const f of files){live.add(f.name);const version=JSON.stringify([f.directory,f.size,f.mtimeMs,f.conflict]);if(localFileVersions.has(f.name)&&localFileVersions.get(f.name)!==version){localArtwork.delete(f.name);localSongIds.delete(f.name);localDurations.delete(f.name);}localFileVersions.set(f.name,version);const id=/\[(\d{1,20})\]\.[^.]+$/.exec(f.name)?.[1];if(id)localSongIds.set(f.name,id);}
+  for(const name of localFileVersions.keys())if(!live.has(name)){localFileVersions.delete(name);localArtwork.delete(name);localSongIds.delete(name);localDurations.delete(name);}
   void hydrateLocalArtwork(files.map(f=>f.name));
  }
  async function hydrateLocalArtwork(names){
@@ -192,10 +192,17 @@
   for(let i=0;i<pending.length;i+=4){const batch=pending.slice(i,i+4),versions=new Map(batch.map(n=>[n,localFileVersions.get(n)]));try{
    const found=await bridge.localCovers(batch);for(const item of found){if(versions.get(item.name)!==localFileVersions.get(item.name))continue;
     if(item.cover)localArtwork.set(item.name,item.cover);if(item.id)localSongIds.set(item.name,item.id);
+    setLocalDuration(item.name,item.duration_seconds);
     const before=player.state().track;player.updateLocalArtwork(item.name,item.cover||'',item.id||null);
     const current=player.state().track;if(item.id&&before?.local&&before.file===item.name&&!before.id&&current?.id===item.id)void loadLyrics(current,player.serial());
     for(const img of document.querySelectorAll('.local-cover'))if(img.dataset.file===item.name)img.src=coverURL(item.cover);}
   }catch{}finally{batch.forEach(n=>coverPending.delete(n));const changed=batch.filter(n=>localFileVersions.has(n)&&versions.get(n)!==localFileVersions.get(n));if(changed.length)void hydrateLocalArtwork(changed);}}
+ }
+ function setLocalDuration(file,seconds){
+  if(!file||!Number.isFinite(seconds)||seconds<=0||localDurations.get(file)===seconds)return;
+  localDurations.set(file,seconds);
+  const label=time(seconds).padStart(5,'0');
+  for(const node of document.querySelectorAll('[data-local-duration]'))if(node.dataset.localDuration===file)node.textContent=label;
  }
  function playlistSong(list,name){const f=files.find(x=>x.name===name);return {...localRow(f||{name}),missing:!f,conflict:!!f?.conflict||list.conflicts.includes(name)};}
  function renderMuoniumPlaylistNavigation(){
@@ -555,7 +562,7 @@
  $('retry-current-lyrics').onclick=safe(()=>{const track=player.state().track;if(track)return loadLyrics(track,player.serial());});
  $('accept').onclick=safe(async()=>{settings=await bridge.saveSettings({...settings,disclaimerAcceptedVersion:1});$('welcome').close();});
 
- audio.ontimeupdate=()=>{player.emit();syncLyrics();};audio.onvolumechange=()=>{player.emit();clearTimeout(sessionVolumeTimer);sessionVolumeTimer=setTimeout(()=>saveSession(player.state(),true),120);};audio.onloadedmetadata=()=>player.emit();
+ audio.ontimeupdate=()=>{player.emit();syncLyrics();};audio.onvolumechange=()=>{player.emit();clearTimeout(sessionVolumeTimer);sessionVolumeTimer=setTimeout(()=>saveSession(player.state(),true),120);};audio.onloadedmetadata=()=>{const track=player.state().track;if(track?.local)setLocalDuration(track.file,audio.duration);player.emit();};
  for(const event of ['play','pause','ended'])audio.addEventListener(event,()=>{player.emit();pushDesktopLyrics();saveSession(player.state(),true);void bridge.setPlaybackState(!audio.paused).catch(()=>{});});
  window.addEventListener('beforeunload',()=>saveSession(player.state(),true));
  audio.onended=()=>{void player.step(1,'ended');};audio.onerror=()=>{if(audio.src){forgetPlaybackAvailability();status('这首歌暂时无法播放，可以重新选择或检测音源。',true);}};

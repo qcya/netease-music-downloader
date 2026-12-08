@@ -833,9 +833,12 @@ def embedded_covers(files: list[str]) -> list[dict]:
                 return value.replace('\x00', '').strip()[:300]
         return ''
     for filename in files:
-        result = {"cover": "", "title": "", "artist": ""}
+        result = {"cover": "", "title": "", "artist": "", "duration_seconds": None}
         try:
             audio = open_audio(filename)
+            duration = getattr(getattr(audio, "info", None), "length", None)
+            if isinstance(duration, (float, int)) and 0 < duration < 7 * 24 * 60 * 60:
+                result["duration_seconds"] = round(duration, 3)
             pictures = list(getattr(audio, "pictures", []) or [])
             tags = getattr(audio, "tags", None) or {}
             result['title'] = text_tag(tags, ('TIT2', 'title', '\xa9nam'))

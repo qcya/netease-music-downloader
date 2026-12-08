@@ -1,6 +1,6 @@
 'use strict';
 const path=require('node:path');
-const {normalizePosition,resolvePosition}=require('./lyric_position.js');
+const {normalizePosition,resolvePosition,snapLyricPosition}=require('./lyric_position.js');
 function sanitizeLyricShape(rects,width,height){
  const out=[];if(Array.isArray(rects))for(const r of rects.slice(0,64)){
   if(!r||![r.x,r.y,r.width,r.height].every(Number.isFinite)||r.width<=0||r.height<=0)continue;
@@ -81,7 +81,7 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
  }
  function resetPosition(){
    // This is the only operation that deliberately discards saved coordinates.
-   dragStart=null;
+   dragEnd();
    const old=getSavedPosition?.();
    if(!exists()){
      onBoundsChanged?.(null);
@@ -126,31 +126,57 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
   reconcileVisibility();
  }
  function resizeTo(height){if(!exists())return false;
-  const h=Math.max(56,Math.min(560,Math.ceil(Number(height)||150)));
+  if(dragStart)dragStart.resizeHeight=height;
+  const h=Math.max(dragStart?.bounds.height||56,Math.min(560,Math.ceil(Number(height)||150)));
   const b=floating.getBounds();if(Math.abs(h-b.height)<2)return true;
   const work=screen?.getDisplayMatching?.(b)?.workArea;
   const maxH=work?Math.max(56,work.height-24):560;
   const next=Math.min(h,maxH);
-  const y=work?Math.min(Math.max(b.y,work.y),work.y+work.height-next):b.y;
+  const y=work&&!dragStart?Math.min(Math.max(b.y,work.y),work.y+work.height-next):b.y;
   currentHeight=next;floating.setBounds({...b,y,width:currentWidth,height:currentHeight});floating.setBackgroundColor?.('#00000000');return true;
  }
  function setLyricShape(rects){
   if(!exists()||process.platform!=='win32'||typeof floating.setShape!=='function')return false;
   const b=floating.getBounds(),next=sanitizeLyricShape(rects,b.width,b.height);
-  if(dragStart){if(!dragShape)dragShape=lyricShape||next;pendingShape=next;floating.setShape([...dragShape,...next]);}
+  if(dragStart){if(!dragShape)dragShape=lyricShape||next;pendingShape=next;floating.setShape([...dragShape,...next,...(dragStart.outlineRegion||[])]);}
   else{lyricShape=next;pendingShape=dragShape=null;floating.setShape(next);}
   return true;
  }
- function applyPendingShape(){if(exists()&&pendingShape&&typeof floating.setShape==='function'){lyricShape=pendingShape;floating.setShape(lyricShape);}pendingShape=dragShape=null;}
- function dragBegin(){if(!exists()||locked)return false;const cursor=screen.getCursorScreenPoint();dragStart={cursor,bounds:floating.getBounds(),lastCursor:cursor};return true;}
+ function applyPendingShape(){if(exists()&&(pendingShape||dragShape)&&typeof floating.setShape==='function'){lyricShape=pendingShape||lyricShape||dragShape;floating.setShape(lyricShape);}pendingShape=dragShape=null;}
+ function dragBegin(frame){
+   if(!exists()||locked||dragStart)return false;
+   const cursor=screen.getCursorScreenPoint(),bounds=floating.getBounds();
+   const [outline]=sanitizeLyricShape([frame],bounds.width,bounds.height);
+   dragStart={cursor,bounds,lastCursor:cursor,frame:outline.width>1?outline:{x:0,y:0,width:bounds.width,height:bounds.height},snap:{}};
+   if(outline.width>1&&lyricShape&&typeof floating.setShape==='function'){
+     dragShape=lyricShape;
+     const halo={x:outline.x-4,y:outline.y-4,width:outline.width+8,height:outline.height+8};
+     dragStart.outlineRegion=sanitizeLyricShape([halo],bounds.width,bounds.height);
+     floating.setShape([...lyricShape,...dragStart.outlineRegion]);
+   }
+   return true;
+ }
  function dragMove(){if(!exists()||locked||!dragStart)return false;
    const cursor=screen.getCursorScreenPoint(),b=dragStart.bounds;
    if(cursor.x===dragStart.lastCursor.x&&cursor.y===dragStart.lastCursor.y)return true;
    dragStart.lastCursor=cursor;
-   const nextX=Math.round(b.x+cursor.x-dragStart.cursor.x),nextY=Math.round(b.y+cursor.y-dragStart.cursor.y);
-   floating.setBounds({x:nextX,y:nextY,width:currentWidth,height:currentHeight},false);return true;
+   const point={x:Math.round(b.x+cursor.x-dragStart.cursor.x),y:Math.round(b.y+cursor.y-dragStart.cursor.y)};
+   const display=screen.getDisplayNearestPoint?.(cursor);
+   const snap=snapLyricPosition(point,dragStart.frame,display,dragStart.snap);
+   dragStart.snap=snap;
+   const actual=floating.getBounds();
+   if(actual.x!==snap.point.x||actual.y!==snap.point.y)floating.setBounds({...snap.point,width:actual.width,height:actual.height},false);
+   return true;
  }
- function dragEnd(){const wasDragging=!!dragStart;dragStart=null;applyPendingShape();if(wasDragging)rememberPosition();return true;}
+ function dragEnd(){
+   const drag=dragStart;
+   if(!drag)return true;
+   dragStart=null;
+   if(drag.resizeHeight!==undefined)resizeTo(drag.resizeHeight);
+   applyPendingShape();
+   rememberPosition();
+   return true;
+ }
  function showMenu(){if(!exists()||locked)return false;
    const menu=Menu.buildFromTemplate([
      {label:'锁定位置（解锁请返回软件设置）',click:()=>lockAndSave(true)},

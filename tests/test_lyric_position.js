@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const {normalizePosition,resolvePosition}=require('../lyric_position.js');
+const {normalizePosition,resolvePosition,snapLyricPosition}=require('../lyric_position.js');
 const {createFloatingLyricsController}=require('../floating_window.js');
 const root=path.resolve(__dirname,'..');
 const read=name=>fs.readFileSync(path.join(root,name),'utf8');
@@ -17,6 +17,17 @@ const screen={
  getCursorScreenPoint(){return {...this.cursor}},
  getDisplayMatching:()=>screens[0]
 };
+test('lyric snap axes lock independently and release beyond the wider threshold',()=>{
+ const display={bounds:{x:-1440,y:0,width:1440,height:900},workArea:{x:-1440,y:0,width:1440,height:860}};
+ const frame={x:100,y:20,width:600,height:90};
+ const center=snapLyricPosition({x:-1125,y:390},frame,display);
+ assert.deepEqual(center.point,{x:-1120,y:385});
+ const slide=snapLyricPosition({x:-1105,y:530},frame,display,center);
+ assert.deepEqual(slide.point,{x:-1120,y:530});
+ const released=snapLyricPosition({x:-1099,y:530},frame,display,slide);
+ assert.deepEqual(released.point,{x:-1099,y:530});
+ assert.deepEqual(snapLyricPosition({x:-705,y:742},frame,display).point,{x:-712,y:738});
+});
 test('validates saved coordinates; restores negative monitor coords; rescues off-screen settings',()=>{
  assert.deepEqual(normalizePosition({x:-800,y:58}),{x:-800,y:58});
  for(const v of [{x:'42',y:2},{x:NaN,y:1},{x:1.1,y:2},{x:100001,y:3},{x:0},null])assert.equal(normalizePosition(v),null);

@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('musicBridge', Object.freeze({
   accountStatus:()=>ipcRenderer.invoke('account:status'),
   accountImportCookie:value=>ipcRenderer.invoke('account:import-cookie',value),
   neteaseRequest:(operation,args={})=>ipcRenderer.invoke('netease:request',operation,args),
+  likedSnapshot:(uid,update)=>ipcRenderer.invoke('account:liked-snapshot',uid,update),
   accountOpenWebLogin:mode=>ipcRenderer.invoke('account:web-login',mode),
   onAccountWebStatus:cb=>{const f=(_e,state)=>cb(state);ipcRenderer.on('account:web-status',f);return()=>ipcRenderer.removeListener('account:web-status',f);},
   accountBegin:()=>ipcRenderer.invoke('account:begin'),

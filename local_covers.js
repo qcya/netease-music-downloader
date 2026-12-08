@@ -28,7 +28,7 @@ function matchingSong(songs,title,artist){
 }
 function matchingCover(songs,title,artist){return matchingSong(songs,title,artist)?.cover||'';}
 function createLocalCovers({resolve,readEmbedded,fetchDetails,fetchSearch,now=Date.now}){
- const cache=new Map(),ids=new Map(),inflight=new Map(),negativeUntil=new Map(),waiting=[];let active=0;
+ const cache=new Map(),ids=new Map(),durations=new Map(),inflight=new Map(),negativeUntil=new Map(),waiting=[];let active=0;
  const bounded=fn=>new Promise((resolve,reject)=>{waiting.push({fn,resolve,reject});pump();});
  function pump(){while(active<3&&waiting.length){const item=waiting.shift();active++;Promise.resolve().then(item.fn).then(item.resolve,item.reject).finally(()=>{active--;pump();});}}
  let bytes=0;
@@ -55,6 +55,11 @@ function createLocalCovers({resolve,readEmbedded,fetchDetails,fetchSearch,now=Da
     let embedded;try{embedded=await readEmbedded(missing.map(r=>r.file));}catch{return;}
     const unresolved=[],byName=[];
     for(const [i,row] of missing.entries()){
+     const duration=embedded[i]?.duration_seconds;
+     if(Number.isFinite(duration)&&duration>0){
+      durations.set(row.key,duration);
+      if(durations.size>600)durations.delete(durations.keys().next().value);
+     }
      const value=embedded[i]?.cover||'';
      if(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value)&&value.length<1400000)remember(row.key,value);
      const id=row.fileId||(idCached(row.key)?ids.get(row.key).id:'');
@@ -75,7 +80,7 @@ function createLocalCovers({resolve,readEmbedded,fetchDetails,fetchSearch,now=Da
    })().finally(()=>inflight.delete(batchKey));inflight.set(batchKey,pending);}
    await pending;
   }
-  return rows.map(row=>({name:row.name,cover:cache.get(row.key)||'',id:row.fileId||(idCached(row.key)?ids.get(row.key).id:'')}));
+  return rows.map(row=>({name:row.name,cover:cache.get(row.key)||'',id:row.fileId||(idCached(row.key)?ids.get(row.key).id:''),...(durations.has(row.key)?{duration_seconds:durations.get(row.key)}:{})}));
  }
  return {get};
 }
