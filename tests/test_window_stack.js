@@ -25,3 +25,21 @@ test('a foreground window elsewhere, normal work area, self and missing foregrou
   assert.equal(f.run(),false);assert.deepEqual(f.calls,[]);
  }
 });
+
+test('native pin reads actual flags and never changes hidden/minimized windows or focus',()=>{
+ const {nativePin,writeNativePin,desktopActive,restoreInactive}=require('../window_stack');
+ let style=0x80020,visible=true,minimized=false,cls='Progman';const calls=[];
+ const w={getNativeWindowHandle:()=>Buffer.from([1,0,0,0]),isVisible:()=>visible,isMinimized:()=>minimized};
+ const api={foreground:()=>5,className:(h,b)=>{assert.equal(h,5);b.write(cls,'utf16le');return cls.length;},
+  style:(h,i)=>{assert.deepEqual([h,i],[1,-20]);return style;},
+  show:(h,action)=>{assert.deepEqual([h,action],[1,4]);minimized=false;return 1;},
+  position:(...args)=>{calls.push(args);return 1;}};
+ assert.equal(nativePin(w,api),false);style|=8;assert.equal(nativePin(w,api),true);
+ for(const v of [true,false])assert.ok(writeNativePin(w,v,api));
+ visible=false;assert.equal(writeNativePin(w,true,api),false);visible=true;
+ minimized=true;assert.equal(writeNativePin(w,true,api),false);assert.ok(restoreInactive(w,api));
+ assert.equal(restoreInactive(w,api),false);
+ assert.deepEqual(calls,[[1,-1,0,0,0,0,0x0213],[1,-2,0,0,0,0,0x0213]]);
+ assert.ok(desktopActive(api));cls='WorkerW';assert.ok(desktopActive(api));
+ cls='Shell_TrayWnd';assert.equal(desktopActive(api),false);cls='Other';assert.equal(desktopActive(api),false);
+});

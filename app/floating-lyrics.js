@@ -90,13 +90,15 @@ function dragOutline(){
 }
 document.body.addEventListener('pointerdown',event=>{
   if(event.button!==0||locked||dragging||$('widget').hidden)return;
+  event.preventDefault();
   dragging=true;
   document.getSelection()?.removeAllRanges(); // Prevent selection highlight strips during overlay dragging.
   document.body.setPointerCapture?.(event.pointerId);
-  window.floatingBridge.dragBegin(dragOutline());
+  window.floatingBridge.dragBegin({...dragOutline(),mouse:event.pointerType==='mouse'});
 });
 document.body.addEventListener('pointermove',event=>{
-  if(dragging&&event.buttons&1)window.floatingBridge.dragMove();
+  if(!dragging)return;
+  if(event.buttons&1)window.floatingBridge.dragMove();else endDrag();
 });
 document.body.addEventListener('pointerup',endDrag);
 document.body.addEventListener('pointercancel',endDrag);

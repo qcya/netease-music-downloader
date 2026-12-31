@@ -5,7 +5,7 @@
 ## 架构
 
 - `desktop_overlay.js` 管理显隐、拖动、预设和布局持久化。`window_stack.js` 通过 Windows DeferWindowPos 同批更新前景和模糊层。标题区拖动和右下角缩放按下时读取原生窗口边界和物理鼠标位置。同屏移动只改位置，跨屏使用按下时的矩形平移后判断屏幕归属，避免缩放后的矩形反复切换 DPI。松开主键后不再采纳鼠标坐标。跨 DPI 边界时核对实际矩形，松手后统一提交布局。`app/restored-player.css` 负责内容排列。
-- 主窗口和模糊层统一使用 `playerAlwaysOnTop`，未设置时为开启。置顶按钮与偏好设置通过 `panel:pin` 立即保存。失焦时仅延迟检查一次同屏全屏窗口，保持游戏焦点。最小化保留任务栏入口，恢复时按实际位置重建玻璃层。
+- 主窗口和模糊层统一使用 `playerAlwaysOnTop`，未设置时为开启。置顶按钮与偏好设置通过 `panel:pin` 立即保存。失焦后先复查同屏全屏窗口。主窗口打开且开启置顶时，每 350 毫秒核对一次实际窗口层级。只在层级丢失或新切入桌面、全屏窗口时修复。若先收到最小化事件，最多等待 900 毫秒辨认桌面切换，按原位无激活恢复。主动隐藏或关闭时停用检查。桌面歌词在有文字且启用置顶时独立检查。
 - `player_theme.js` 限制玻璃深浅的范围。渲染器实时预览，完成调整后独立保存，其他设置写入会保留这一项。
 - `native_glass.js` 关闭系统外框；`native_blur.js` 与 `native/neutral_composition.cpp` 提供独立无染色模糊。圆角共用 `app/window-shape.js`，前景保持完整不透明。
 - `app/panel.*`、`app/restored-player.*`、`app/netease-hub.js` 是主页、网易云歌单、设置和本地下载界面；`app/player-controls.js` 管理播放按钮和粉色音量进度。
@@ -37,3 +37,5 @@ Electron 脚本使用独立资料目录和隐藏窗口。`verify_cloud_controls.
 启动 `node_modules/.bin/electron.cmd scripts/verify_corner_resize.js` 可验证真实窗口配对、混合 DPI 下的位移误差、重新打开、双击恢复和 Ctrl+K。测试仅替换指针采样来源，使用隐藏窗口和本地模拟歌单。额外的跨屏往返及松手用例适用于左侧 150%、右侧 100% 的相邻双屏。结果中的耗时包含等待与采样，不能用来推算显示帧率。上游 UI 参考与许可位于 `upstream/muonium/ui-reference/`，不打入运行包。
 
 使用 `node_modules/.bin/electron.cmd scripts/verify_window_pin.js` 验证图钉与设置联动、窄窗口命中区、恢复后的左右拖动和鼠标回中。Windows 测试使用隐藏窗口、模拟焦点和最小化事件、受控指针与真实窗口边界。双屏附加用例在左侧 150%、右侧 100% 时检查跨屏、折返和每次松手保存。置顶调用与焦点保护由单元测试验证，实际游戏覆盖效果取决于显示模式。
+
+在 Windows 运行 `node_modules/.bin/electron.cmd scripts/verify_locked_lyrics.js`，用隐藏窗口和测试文字验证短句、双行、解锁轻点、拖动中换行和重新锁定。检查真实区域裁剪、文本像素、禁止激活的样式和位置保存次数。Win+D 对桌面合成的实际影响需要另行核验。

@@ -169,3 +169,61 @@ test('a resize ignores a recentered pointer once its primary button is up',()=>{
  down=false;f.c.action(sender,{type:'end'});
  assert.deepEqual(f.main.b,{x:100,y:100,width:1016,height:614});assert.equal(f.saved.length,1);f.c.close();
 });
+
+test('Win+D restores the pinned panel without taking focus, even if Explorer minimizes it first',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ let desktop=false,restores=0;
+ const f=fixture({desktopActive:()=>desktop,restoreInactive:w=>{restores++;w.restore();w.visible=true;}});
+ f.c.toggle();f.c.init();await Promise.resolve();
+ f.main.focus=()=>assert.fail('show desktop must keep keyboard focus');
+ f.main.minimize();f.c.minimize();desktop=true;
+ t.mock.timers.tick(550);await Promise.resolve();
+ assert.equal(restores,1);assert.ok(f.c.isVisible());assert.ok(f.main.topmost);
+ assert.ok(f.windows.at(-1).topmost);assert.deepEqual(f.windows.at(-1).b,f.main.b);
+ f.c.collapse();t.mock.timers.tick(1500);assert.equal(restores,1);assert.equal(f.main.visible,false);f.c.close();
+});
+test('a pinned panel repairs lost native Z order once, even if Electron still thinks it is pinned',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const lost=new Set(),repairs=[];
+ const f=fixture({nativePin:w=>!lost.has(w),writeNativePin:(w,on)=>{assert.ok(on);repairs.push(w);lost.delete(w);}});
+ f.c.toggle();f.c.init();await Promise.resolve();
+ for(const w of f.windows)lost.add(w);
+ t.mock.timers.tick(1000);assert.equal(repairs.length,2);
+ t.mock.timers.tick(3000);assert.equal(repairs.length,2);
+ f.c.close();
+});
+test('an ordinary minimize, a disabled pin or a deliberate hide cannot reopen the panel',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ let desktop=false;
+ const f=fixture({desktopActive:()=>desktop,restoreInactive:()=>assert.fail('unexpected restore')});
+ f.c.toggle();f.c.init();await Promise.resolve();
+ f.main.minimize();f.c.minimize();t.mock.timers.tick(1800);desktop=true;t.mock.timers.tick(1200);
+ assert.ok(!f.c.isVisible());f.main.restore();f.main.show();f.c.restore();f.c.setPinned(false);
+ f.main.minimize();f.c.minimize();t.mock.timers.tick(1800);
+ assert.ok(!f.c.isVisible());f.c.close();
+});
+
+test('Show Desktop can hide the window pair without reporting minimize, explicit close stays hidden',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ let desktop=false;
+ const f=fixture({desktopActive:()=>desktop});
+ f.c.toggle();f.c.init();await Promise.resolve();
+ const [main,glass]=f.windows;
+ main.focus=main.show=()=>assert.fail('must use showInactive');
+ for(const w of f.windows)w.hide();
+ desktop=true;t.mock.timers.tick(800);
+ assert.ok(main.visible&&glass.visible);
+ f.c.collapse();t.mock.timers.tick(1500);assert.ok(!main.visible);
+ f.c.close();
+});
+test('pinned panel rechecks a new foreground fullscreen while already blurred, without reorder spam',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ let front=0;const writes=[];
+ const f=fixture({nativePin:()=>true,desktopActive:()=>false,fullscreenOwner:()=>front,
+  writeNativePin:(w,p)=>writes.push([w,p])});
+ f.c.toggle();f.c.init();await Promise.resolve();
+ front=4;t.mock.timers.tick(1100);assert.deepEqual(writes,[[f.main,true]]);
+ t.mock.timers.tick(5400);assert.equal(writes.length,1);
+ front=0;t.mock.timers.tick(500);front=4;t.mock.timers.tick(500);
+ assert.equal(writes.length,2);f.c.close();
+});

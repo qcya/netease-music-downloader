@@ -14,6 +14,9 @@ function windowsApi(){
   dpi:u.func('uint32_t __stdcall GetDpiForWindow(uintptr_t)'),
   cursor:u.func('int __stdcall GetCursorPos(void *)'),
   getKey:u.func('int16_t __stdcall GetAsyncKeyState(int)'),
+  style:u.func('int32_t __stdcall GetWindowLongW(uintptr_t,int)'),
+  className:u.func('int __stdcall GetClassNameW(uintptr_t,void *,int)'),
+  show:u.func('int __stdcall ShowWindow(uintptr_t,int)'),
   foreground:u.func('uintptr_t __stdcall GetForegroundWindow()'),
   monitorInfo:u.func('int __stdcall GetMonitorInfoW(uintptr_t,void *)'),
   monitor:u.func('uintptr_t __stdcall MonitorFromRect(void *,uint32_t)'),
@@ -25,6 +28,33 @@ function windowsApi(){
 function handle(w){
  const b=w.getNativeWindowHandle();
  return b.length===8?b.readBigUInt64LE():b.readUInt32LE();
+}
+// Windows can demote an existing HWND while Chromium still reports the
+// requested z-order. Check the actual WS_EX_TOPMOST bit before any repair.
+const systemApi=()=>process.platform==='win32'?windowsApi():null;
+function primaryDown(w,a=systemApi()){
+ if(!a||!w?.getNativeWindowHandle)return true;
+ // Sample only the primary mouse button, and only for a caption mouse gesture.
+ return !!(a.getKey(a.metric(23)?2:1)&0x8000);
+}
+function nativePin(w,a=systemApi()){
+ if(!a||!w?.getNativeWindowHandle||w.isDestroyed?.())return null;
+ return !!(a.style(handle(w),-20)&8);
+}
+function writeNativePin(w,on,a=systemApi()){
+ if(!a||!w?.getNativeWindowHandle||w.isDestroyed?.()||!w.isVisible()||w.isMinimized?.())return false;
+ return !!a.position(handle(w),on?-1:-2,0,0,0,0,0x0213); // no activate, move, size or owner change
+}
+function desktopActive(a=systemApi()){
+ const active=a?.foreground();
+ if(!active)return false;
+ const name=Buffer.alloc(128),n=a.className(active,name,64);
+ return ['Progman','WorkerW','SHELLDLL_DefView'].includes(name.toString('utf16le',0,n*2));
+}
+function restoreInactive(w,a=systemApi()){
+ if(!a||!w?.getNativeWindowHandle||w.isDestroyed?.()||!w.isMinimized?.())return false;
+ a.show(handle(w),4); // SW_SHOWNOACTIVATE restores the last normal placement, leaving focus alone.
+ return !w.isMinimized();
 }
 function placeBehind(window,front){
  if(process.platform!=='win32'||!window?.getNativeWindowHandle||!front?.getNativeWindowHandle)return false;
@@ -41,7 +71,7 @@ function placeBehind(window,front){
 // Some borderless games promote themselves after activation. On that single
 // transition, check only the foreground rectangle. Never focus either surface
 // or override an intentional minimize, tray hide or disabled pin.
-function raiseOverFullscreen(front,a=process.platform==='win32'?windowsApi():null){
+function fullscreenOwner(front,a=systemApi()){
  if(!a||!front?.getNativeWindowHandle)return false;
  const player=handle(front),active=a.foreground();
  if(!active||active===player)return false;
@@ -52,7 +82,10 @@ function raiseOverFullscreen(front,a=process.platform==='win32'?windowsApi():nul
  if(!display||!a.monitorInfo(display,monitor)||!a.bounds(active,bounds))return false;
  if(bounds.readInt32LE(0)>monitor.readInt32LE(4)||bounds.readInt32LE(4)>monitor.readInt32LE(8)||
     bounds.readInt32LE(8)<monitor.readInt32LE(12)||bounds.readInt32LE(12)<monitor.readInt32LE(16))return false;
- return !!a.position(player,-1,0,0,0,0,0x0213); // HWND_TOPMOST, no activation, move or resize
+ return active;
+}
+function raiseOverFullscreen(front,a=systemApi()){
+ return !!fullscreenOwner(front,a)&&!!a.position(handle(front),-1,0,0,0,0,0x0213);
 }
 function updatePair(a,handles,x,y,width,height,flags){
  let transaction=a.begin(handles.length);
@@ -171,4 +204,5 @@ function beginNativeResize(front,back,grip,readPointer){
   }
  };
 }
-module.exports={placeBehind,moveTogether,beginNativeResize,beginNativeMove,raiseOverFullscreen};
+module.exports={placeBehind,moveTogether,beginNativeResize,beginNativeMove,raiseOverFullscreen,fullscreenOwner,
+ nativePin,writeNativePin,desktopActive,restoreInactive,primaryDown};

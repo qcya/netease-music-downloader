@@ -1,5 +1,6 @@
 'use strict';
 const path=require('node:path');
+const stack=require('./window_stack');
 const {normalizePosition,resolvePosition,snapLyricPosition}=require('./lyric_position.js');
 function sanitizeLyricShape(rects,width,height){
  const out=[];if(Array.isArray(rects))for(const r of rects.slice(0,64)){
@@ -11,25 +12,52 @@ function sanitizeLyricShape(rects,width,height){
  return out.length?out:[{x:0,y:0,width:1,height:1}];
 }
 /** Floating BrowserWindow stays isolated; only height measurement crosses IPC. */
-function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindow,getSettings,getSavedPosition,onBoundsChanged,onCloseRequest,onOpenSettings,screen}){
+function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindow,getSettings,getSavedPosition,onBoundsChanged,onCloseRequest,onOpenSettings,screen,
+ fullscreenOwner=stack.fullscreenOwner,desktopActive=stack.desktopActive,nativePin=stack.nativePin,
+ pointerDown=stack.primaryDown,promoteCaption=w=>stack.writeNativePin(w,true)}){
  let floating=null,locked=false,currentHeight=88,currentWidth=800,dragStart=null,loaded=false,lastText=null;
+ let pinned=false,guard=null,lastFront=null,screenChanged=false;
+ const displayEvents=['display-added','display-removed','display-metrics-changed'];
  let lyricShape=null,pendingShape=null,dragShape=null;
  const exists=()=>!!floating&&!floating.isDestroyed();
  const safeSettings=()=>getSettings?.()||{};
+ function stopGuard(){clearInterval(guard);guard=null;lastFront=null;}
+ function hasText(){return loaded&&!!lastText?.line?.trim();}
+ function checkLayer(){
+  if(!exists()||!pinned||!hasText()){stopGuard();return;}
+  if(!floating.isVisible?.()||floating.isMinimized?.())reconcileVisibility();
+  if(!floating.isVisible?.()||floating.isMinimized?.())return;
+  const front=desktopActive()?'desktop':fullscreenOwner(floating);
+  if(nativePin(floating)===false||(front&&lastFront!==front))promoteCaption(floating);
+  lastFront=front;
+ }
  function reconcileVisibility(){
   if(!exists())return;
-  if(!loaded||!lastText?.line?.trim()){floating.hide?.();return;}
-  // Do not hide just because the main player has focus. Showing repeatedly
-  // can also cause Windows compositor flashes, so only show when needed.
+  if(!hasText()){stopGuard();floating.hide?.();return;}
+  if(!pinned)stopGuard();
+  else if(!guard){
+   guard=setInterval(checkLayer,350);guard.unref?.();
+  }
+  if(floating.isMinimized?.())stack.restoreInactive(floating);
   if(floating.isVisible?.())return;
   if(typeof floating.showInactive==='function')floating.showInactive();else floating.show();
  }
- function setMainFocused(_value){reconcileVisibility()}
+ function setMainFocused(_value){reconcileVisibility();if(guard)checkLayer();}
+ function onDisplayChange(){
+  if(!exists())return;
+  if(dragStart){screenChanged=true;return;}
+  screenChanged=false;
+  const b=floating.getBounds(),pos=resolvePosition(getSavedPosition?.(),screen,b.width,b.height);
+  if(pos&&(b.x!==pos.x||b.y!==pos.y))floating.setPosition(pos.x,pos.y,false);
+  if(guard)checkLayer();
+ }
  function status(){return {open:exists(),visible:exists()&&!!floating.isVisible?.(),loaded,locked,position:position()};}
  // A cancelled load can reject after the next window has already opened.
  // Retire the owner before starting the native close, never the replacement.
  function retire(owner,error){
   if(!owner||owner!==floating)return false;
+  stopGuard();screenChanged=false;
+  for(const event of displayEvents)screen?.removeListener?.(event,onDisplayChange);
   floating=null;loaded=false;dragStart=null;lastText=null;
   lyricShape=pendingShape=dragShape=null;
   const main=getMainWindow();
@@ -40,13 +68,14 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
   if(exists()){reconcileVisibility();return {open:true};}
   const s=safeSettings();
   const width=Math.round(Number(s.width)||800);
-  currentWidth=width;
+  pinned=s.alwaysOnTop!==false;currentWidth=width;
   const saved=getSavedPosition?.();
   const location=resolvePosition(saved,screen,width,currentHeight);
   const owner=floating=new BrowserWindow({...(location||{}),width,height:currentHeight,minWidth:420,maxWidth:1400,minHeight:56,maxHeight:560,
-    frame:false,title:'',titleBarStyle:'hidden',autoHideMenuBar:true,transparent:true,hasShadow:false,thickFrame:false,roundedCorners:false,alwaysOnTop:s.alwaysOnTop!==false,skipTaskbar:true,resizable:false,maximizable:false,minimizable:false,fullscreenable:false, // Prevent Windows DWM from creating phantom chrome on transparent frameless overlays.
+    frame:false,title:'',titleBarStyle:'hidden',autoHideMenuBar:true,transparent:true,hasShadow:false,thickFrame:false,roundedCorners:false,alwaysOnTop:pinned,focusable:false,skipTaskbar:true,resizable:false,maximizable:false,minimizable:false,fullscreenable:false, // Prevent Windows DWM from creating phantom chrome on transparent frameless overlays.
     
     backgroundColor:'#00000000',show:false,webPreferences:{preload:path.join(baseDir,'floating-preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});
+  for(const event of displayEvents)screen?.on?.(event,onDisplayChange);
   // Chromium's ready-to-show is inconsistent for fully transparent windows.
   // Wait for the actual page to load and for real lyric text before showing.
   // The player may have already resolved lyrics before the overlay opens.
@@ -118,6 +147,7 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
   // A true lock must pass BOTH mouse buttons to the underlying desktop window.
   floating.setIgnoreMouseEvents(locked,{forward:true});
   dragStart=null;
+  if(guard)checkLayer();
   floating.webContents.send('lyrics:locked',locked);return {open:true,locked}}
 
  function update(info){
@@ -132,7 +162,8 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
   return true;
  }
  function applySettings(s){if(!exists())return;
-  floating.setAlwaysOnTop(s.alwaysOnTop!==false);
+  pinned=s.alwaysOnTop!==false;
+  floating.setAlwaysOnTop(pinned);
   const b=floating.getBounds(),work=screen?.getDisplayMatching?.(b)?.workArea;
   const width=Math.round(work?Math.min(s.width,work.width-24):s.width);
   if(currentWidth!==width){
@@ -159,6 +190,9 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
  function setLyricShape(rects){
   if(!exists()||process.platform!=='win32'||typeof floating.setShape!=='function')return false;
   const b=floating.getBounds(),next=sanitizeLyricShape(rects,b.width,b.height);
+  // A transient empty DOM measurement during capture must not clip a live
+  // line down to a single pixel. Empty captions are hidden by visibility.
+  if(hasText()&&next.length===1&&next[0].width===1&&next[0].height===1)return false;
   if(dragStart){if(!dragShape)dragShape=lyricShape||next;pendingShape=next;floating.setShape([...dragShape,...next,...(dragStart.outlineRegion||[])]);}
   else{lyricShape=next;pendingShape=dragShape=null;floating.setShape(next);}
   return true;
@@ -166,9 +200,12 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
  function applyPendingShape(){if(exists()&&(pendingShape||dragShape)&&typeof floating.setShape==='function'){lyricShape=pendingShape||lyricShape||dragShape;floating.setShape(lyricShape);}pendingShape=dragShape=null;}
  function dragBegin(frame){
    if(!exists()||locked||dragStart)return false;
+   const mouse=frame?.mouse===true;
+   if(mouse&&!pointerDown(floating))return false;
+   if(guard)checkLayer();
    const cursor=screen.getCursorScreenPoint(),bounds=floating.getBounds();
    const [outline]=sanitizeLyricShape([frame],bounds.width,bounds.height);
-   dragStart={cursor,bounds,lastCursor:cursor,frame:outline.width>1?outline:{x:0,y:0,width:bounds.width,height:bounds.height},snap:{}};
+   dragStart={mouse,cursor,bounds,lastCursor:cursor,frame:outline.width>1?outline:{x:0,y:0,width:bounds.width,height:bounds.height},snap:{}};
    if(outline.width>1&&lyricShape&&typeof floating.setShape==='function'){
      dragShape=lyricShape;
      const halo={x:outline.x-4,y:outline.y-4,width:outline.width+8,height:outline.height+8};
@@ -178,15 +215,19 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
    return true;
  }
  function dragMove(){if(!exists()||locked||!dragStart)return false;
+   if(dragStart.mouse&&!pointerDown(floating))return false;
    const cursor=screen.getCursorScreenPoint(),b=dragStart.bounds;
    if(cursor.x===dragStart.lastCursor.x&&cursor.y===dragStart.lastCursor.y)return true;
    dragStart.lastCursor=cursor;
    const point={x:Math.round(b.x+cursor.x-dragStart.cursor.x),y:Math.round(b.y+cursor.y-dragStart.cursor.y)};
    const display=screen.getDisplayNearestPoint?.(cursor);
    const snap=snapLyricPosition(point,dragStart.frame,display,dragStart.snap);
-   dragStart.snap=snap;
+   dragStart.snap=snap;dragStart.area=display?.workArea;
    const actual=floating.getBounds();
-   if(actual.x!==snap.point.x||actual.y!==snap.point.y)floating.setBounds({...snap.point,width:actual.width,height:actual.height},false);
+   if(actual.x!==snap.point.x||actual.y!==snap.point.y){
+    dragStart.moved=true;
+    floating.setBounds({...snap.point,width:currentWidth,height:currentHeight},false);
+   }
    return true;
  }
  function dragEnd(){
@@ -195,7 +236,19 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
    dragStart=null;
    if(drag.resizeHeight!==undefined)resizeTo(drag.resizeHeight);
    applyPendingShape();
-   rememberPosition();
+   if(drag.moved){
+    // Only constrain the visible words at release. The transparent padding
+    // can extend off-screen and the caption can cross monitors freely.
+    const a=drag.area,r=drag.frame,b=floating.getBounds();
+    if(a){
+     const x=Math.round(Math.max(a.x-r.x,Math.min(b.x,a.x+a.width-r.x-r.width)));
+     const y=Math.round(Math.max(a.y-r.y,Math.min(b.y,a.y+a.height-r.y-r.height)));
+     if(x!==b.x||y!==b.y)floating.setPosition(x,y,false);
+    }
+    rememberPosition();
+   }
+   if(screenChanged)onDisplayChange();
+   if(guard)checkLayer();
    return true;
  }
  function showMenu(){if(!exists()||locked)return false;

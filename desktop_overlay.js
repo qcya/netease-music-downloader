@@ -1,6 +1,7 @@
 'use strict';
 // One logical rectangle for persistence. Never accumulate rounding from the
 // system's DIP readback, especially on screens to the left of the primary one.
+const stack=require('./window_stack');
 const MIN_WIDTH=600,MIN_HEIGHT=380;
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 function fit(bounds,area){
@@ -29,12 +30,16 @@ function recover(bounds,displays,area){
 function createDesktopOverlay({
  BrowserWindow,screen,getWindow,ensureWindow,getSaved=()=>({}),getTheme=()=> 'dark',
  save=()=>{},onVisibility=()=>{},applyGlass=require('./native_glass').applyGlass,
- attachBlur=require('./native_blur').attachNeutralBlur,placeBehind=require('./window_stack').placeBehind,
- moveWindows=require('./window_stack').moveTogether,beginResize=require('./window_stack').beginNativeResize,
- beginMove=require('./window_stack').beginNativeMove,getPinned=()=>true,
- raiseOverFullscreen=require('./window_stack').raiseOverFullscreen
+ attachBlur=require('./native_blur').attachNeutralBlur,placeBehind=stack.placeBehind,
+ moveWindows=stack.moveTogether,beginResize=stack.beginNativeResize,
+ beginMove=stack.beginNativeMove,getPinned=()=>true,
+ raiseOverFullscreen=stack.raiseOverFullscreen,fullscreenOwner=stack.fullscreenOwner,
+ nativePin=stack.nativePin,writeNativePin=stack.writeNativePin,
+ desktopActive=stack.desktopActive,restoreInactive=stack.restoreInactive
 }){
  let ready=false,requested=false,opened=false,closed=false,listening=false;
+ let guard=null,recovery=null,lastFront=null;
+ const shown=new WeakSet();
  let minimized=false,pinned,refreshPending=false,settle=null;
  let gesture=null,poll=null,display=null,rect=null,glassHost=null,releaseBlur=null;
  const alive=w=>w&&!w.isDestroyed();
@@ -43,15 +48,49 @@ function createDesktopOverlay({
   const saved=getSaved()||{};
   return recover(saved.layoutVersion===3?saved:{},screen.getAllDisplays(),nearest().workArea);
  }
+ function stopGuard(){
+  clearInterval(guard);guard=null;lastFront=null;
+ }
+ function stopRecovery(){clearInterval(recovery);recovery=null;}
+ function checkLayer(){
+  const w=getWindow();
+  if(!opened||closed||!pinned||!alive(w)){stopGuard();return;}
+  if(gesture||w.isMinimized?.())return;
+  const desktop=desktopActive();
+  let recovered=false;
+  if(desktop){
+   // Never expose a host still loading or a deliberately hidden test window.
+   for(const target of [w,glassHost]){
+    if(!alive(target)||!shown.has(target)||target.isVisible?.())continue;
+    target.showInactive?.();recovered=true;
+   }
+  }
+  if(!w.isVisible?.())return;
+  const lost=[w,glassHost].some(win=>alive(win)&&win.isVisible?.()&&nativePin(win)===false);
+  // The player may have lost focus long before the game or desktop was raised.
+  const front=desktop?'desktop':fullscreenOwner(w);
+  const changed=front&&front!==lastFront;
+  lastFront=front;
+  if(!lost&&!changed&&!recovered)return;
+  if(changed&&nativePin(w)!==false)writeNativePin(w,true);
+  syncStack();
+ }
  function syncStack(){
   const w=getWindow();
   if(!opened||!alive(w)||w.isMinimized?.())return;
   pinned??=getPinned()!==false;
   for(const target of [glassHost,w]){
-   if(alive(target)&&target.isVisible?.()!==false&&target.isAlwaysOnTop?.()!==pinned)
-    target.setAlwaysOnTop?.(pinned);
+   if(!alive(target)||target.isVisible?.()===false)continue;
+   if(target.isVisible?.())shown.add(target);
+   if(target.isAlwaysOnTop?.()!==pinned)target.setAlwaysOnTop?.(pinned);
+   const actual=nativePin(target);
+   if(actual!==null&&actual!==pinned)writeNativePin(target,pinned);
   }
   if(alive(glassHost))placeBehind(glassHost,w);
+  if(!pinned)stopGuard();
+  else if(!guard){
+   guard=setInterval(checkLayer,350);guard.unref?.();
+  }
  }
  function cancelSettle(){clearTimeout(settle);settle=null;}
  function blur(){
@@ -62,12 +101,15 @@ function createDesktopOverlay({
    settle=null;
    if(!opened||!pinned||w!==getWindow()||!alive(w)||!w.isVisible()||
       w.isFocused?.()||w.isMinimized?.()||gesture)return;
-   if(raiseOverFullscreen(w))syncStack();
+   if(raiseOverFullscreen(w)){lastFront=fullscreenOwner(w);syncStack();}
+   else checkLayer();
   },140);
   settle.unref?.();
  }
  function setPinned(value){
-  cancelSettle();pinned=value;syncStack();
+  cancelSettle();pinned=value;
+  if(!pinned){stopGuard();stopRecovery();}
+  syncStack();
  }
  function readFrame(w,exact=false){
   if(!alive(w)||w.isMinimized?.())return;
@@ -140,13 +182,26 @@ function createDesktopOverlay({
  // foreground HWND to Windows so the same button can restore it in place.
  function minimize(){
   if(!opened||closed)return;
-  cancelSettle();minimized=true;opened=false;requested=false;
+  cancelSettle();stopGuard();stopRecovery();minimized=true;opened=false;requested=false;
   finishGesture();destroyGlass();onVisibility(false);publish();
+  const w=getWindow();
+  if(!pinned||!alive(w)||!w.isMinimized?.())return;
+  // Show Desktop can minimize us before Explorer has taken the foreground.
+  // A taskbar minimize or deliberate hide must never be undone later.
+  let tries=0;
+  recovery=setInterval(()=>{
+   if(!pinned||!minimized||closed||w!==getWindow()||!alive(w)){stopRecovery();return;}
+   if(++tries>=10)stopRecovery();
+   if(!desktopActive())return;
+   if(w.isMinimized())restoreInactive(w);
+   if(!w.isMinimized())restore();
+  },90);
+  recovery.unref?.();
  }
  function restore(){
   const w=getWindow();
   if(!minimized||closed||!alive(w)||w.isMinimized?.())return;
-  minimized=false;opened=true;requested=true;
+  stopRecovery();minimized=false;opened=true;requested=true;
   const previous=rect;readFrame(w);
   if(rect!==previous)save({...rect,layoutVersion:3});
   createGlass();material(true);syncStack();publish();onVisibility(true);
@@ -169,7 +224,7 @@ function createDesktopOverlay({
   }
  }
  function suspend(){
-  cancelSettle();requested=false;opened=false;minimized=false;finishGesture();destroyGlass();const w=getWindow();
+  cancelSettle();stopGuard();stopRecovery();requested=false;opened=false;minimized=false;finishGesture();destroyGlass();const w=getWindow();
   if(alive(w)){w.hide();w.setSkipTaskbar?.(true);}
   material(false);onVisibility(false);publish();
  }

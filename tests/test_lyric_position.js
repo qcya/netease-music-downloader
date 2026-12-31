@@ -36,7 +36,7 @@ test('validates saved coordinates; restores negative monitor coords; rescues off
  assert.deepEqual(resolvePosition({x:7000,y:3000},screen,800,88),{x:560,y:80});
  assert.deepEqual(resolvePosition(null,screen,800,88),{x:560,y:80});
 });
-function mockController(initial,{dpiRounding=false}={}){
+function mockController(initial,{dpiRounding=false,...options}={}){
  let saved=initial,latest,menuItems,closeRequests=0,settingsRequests=0;
  const events=[];
  class Window {
@@ -70,7 +70,7 @@ function mockController(initial,{dpiRounding=false}={}){
   BrowserWindow:Window,Menu:{buildFromTemplate:items=>{menuItems=items;return {popup(){}}}},baseDir:root,screen,
   getMainWindow:()=>null,getSettings:()=>({width:800,mouseThrough:false,alwaysOnTop:true}),
   getSavedPosition:()=>saved,
-  onBoundsChanged:position=>{saved=position},onCloseRequest:()=>{closeRequests++},onOpenSettings:()=>{settingsRequests++}
+  onBoundsChanged:position=>{saved=position},onCloseRequest:()=>{closeRequests++},onOpenSettings:()=>{settingsRequests++},...options
  });
  return {ctrl,get saved(){return saved},get window(){return latest},get menuItems(){return menuItems},get closeRequests(){return closeRequests},get settingsRequests(){return settingsRequests},events};
 }
@@ -142,4 +142,78 @@ test('overlay settings menu delegates to the top-panel opener',()=>{
  const c=mockController(null);c.ctrl.open();c.ctrl.showMenu();
  c.menuItems.find(item=>item.label==='打开歌词设置').click();
  assert.equal(c.settingsRequests,1);assert.equal(c.ctrl.exists(),true);c.ctrl.close();
+});
+
+test('locked lyrics return above a newly focused fullscreen window without new audio events',t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const raises=[];
+ let fullscreen=0;
+ const c=mockController({x:-1120,y:0},{
+  getSettings:()=>({width:800,mouseThrough:true,alwaysOnTop:true}),
+  fullscreenOwner:()=>fullscreen,
+  promoteCaption:w=>{raises.push(w);return true;}
+ });
+ c.ctrl.open();c.ctrl.update({title:'测试',line:'显示中',playing:true});
+ assert.ok(c.ctrl.status().locked);assert.ok(c.window.visible);
+ fullscreen=1;c.ctrl.setMainFocused(false);
+ t.mock.timers.tick(1000);assert.equal(raises.length,1);
+ t.mock.timers.tick(5000);assert.equal(raises.length,1,'no constant reordering');
+ fullscreen=2;t.mock.timers.tick(1000);assert.equal(raises.length,2,'switch while player stays hidden');
+ fullscreen=0;t.mock.timers.tick(1000);fullscreen=2;t.mock.timers.tick(1000);
+ assert.equal(raises.length,3);assert.deepEqual(c.ctrl.position(),{x:-1120,y:0});
+ c.ctrl.applySettings({width:800,mouseThrough:true,alwaysOnTop:false});
+ fullscreen=3;t.mock.timers.tick(1000);assert.equal(raises.length,3);
+ c.ctrl.close();t.mock.timers.tick(3000);assert.equal(raises.length,3);
+});
+test('an OS-hidden lyric is shown again without activation during playback and never after stop',t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const c=mockController(null);c.ctrl.open();
+ c.ctrl.update({title:'测试',line:'显示中',playing:true});
+ c.window.hide();c.window.show=()=>assert.fail('do not steal focus');
+ t.mock.timers.tick(1000);assert.ok(c.window.visible);
+ c.ctrl.update({title:'',line:'',playing:false});assert.equal(c.window.visible,false);
+ t.mock.timers.tick(2000);assert.equal(c.window.visible,false);c.ctrl.close();
+});
+test('a display change brings a stranded locked lyric back without erasing its saved monitor',()=>{
+ const {EventEmitter}=require('node:events'),displays=Object.assign(new EventEmitter(),screen);
+ const position={x:-1120,y:10};
+ const c=mockController(position,{screen:displays,getSettings:()=>({width:800,mouseThrough:true,alwaysOnTop:true})});
+ c.ctrl.open();c.ctrl.update({line:'显示中',playing:true});assert.deepEqual(c.ctrl.position(),position);
+ displays.getAllDisplays=()=>[screens[0]];displays.emit('display-removed');
+ assert.deepEqual(c.ctrl.position(),{x:560,y:80});assert.deepEqual(c.saved,position);
+ displays.getAllDisplays=()=>screens;displays.emit('display-added');
+ assert.deepEqual(c.ctrl.position(),position);assert.ok(c.ctrl.status().locked);
+ c.ctrl.close();assert.equal(displays.listenerCount('display-removed'),0);
+});
+
+test('unlocking and clicking a lyric does not activate the game or dismiss the caption',()=>{
+ const c=mockController({x:-1120,y:12});
+ c.ctrl.open();c.ctrl.update({title:'测试',line:'显示中',playing:true});
+ assert.equal(c.window.options.focusable,false);
+ c.ctrl.lock(true);c.ctrl.lock(false);
+ const before=c.ctrl.position();assert.ok(c.ctrl.dragBegin({x:280,y:32,width:240,height:40}));
+ c.ctrl.dragEnd();assert.ok(c.window.visible);assert.deepEqual(c.ctrl.position(),before);
+ c.ctrl.close();
+});
+
+test('click, unlock and stale drag events cannot bury a live pinned lyric',t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ let top=true,changes=0,down=true;
+ const c=mockController({x:300,y:125},{nativePin:()=>top,promoteCaption:()=>{changes++;top=true;},
+  pointerDown:()=>down,fullscreenOwner:()=>false,desktopActive:()=>false});
+ c.ctrl.open();c.ctrl.update({line:'整句测试'});c.ctrl.lock(true);
+ top=false;c.ctrl.lock(false);assert.equal(changes,1);
+ screen.cursor={x:700,y:157};assert.ok(c.ctrl.dragBegin({x:285,y:9,width:230,height:52,mouse:true}));
+ down=false;screen.cursor={x:10,y:10};c.ctrl.dragMove();c.ctrl.dragEnd();
+ assert.deepEqual(c.ctrl.position(),{x:300,y:125});assert.deepEqual(c.saved,c.ctrl.position());
+ top=false;t.mock.timers.tick(2000);assert.equal(changes,2);
+ assert.ok(c.window.visible);assert.equal(c.ctrl.dragBegin({mouse:true}),false);c.ctrl.close();
+});
+test('a throw to the display edge leaves the lyric text on the intended monitor',()=>{
+ const s={...screen,getDisplayNearestPoint:()=>screens[1],cursor:{x:-720,y:50}};
+ const c=mockController({x:-1120,y:0},{screen:s});c.ctrl.open();c.ctrl.update({line:'屏幕边缘'});
+ c.ctrl.dragBegin({x:275,y:16,width:250,height:54});s.cursor={x:-1439,y:898};
+ c.ctrl.dragMove();c.ctrl.dragEnd();
+ const p=c.ctrl.position();assert.ok(p.x+275>=-1440&&p.y+16+54<=900);
+ assert.deepEqual(c.saved,p);c.ctrl.close();
 });
