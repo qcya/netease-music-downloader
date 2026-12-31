@@ -15,7 +15,8 @@ process.argv.push('--show');const sleep=ms=>new Promise(r=>setTimeout(r,ms));asy
  require('../main');await app.whenReady();let panel;await wait(()=>{panel=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/panel.html'));return panel;},'player missing');const ui=js=>panel.webContents.executeJavaScript(js,true);
  try{await wait(()=>ui("document.querySelector('.mu-restored')&&document.querySelector('.home-view .netease-card')"),'home did not initialize');}catch(error){console.error(await ui("JSON.stringify({text:document.body.innerText,status:document.getElementById('status').textContent,host:!!window.NeteaseDesktopHost,views:!!window.NeteaseViews,home:!!window.NeteaseHome})"));throw error;}
  const grids=[],startBounds=panel.getBounds();
- const desktop=require('electron').screen.getDisplayMatching(startBounds).bounds;
+ const display=require('electron').screen.getDisplayMatching(startBounds);
+ const desktop=display.workArea||display.bounds;
  for(const [width,height,columns] of [[600,380,4],[760,758,5],[1020,668,6],[1280,780,7],[1670,912,9]]){
   // Hidden layout fixtures can exceed the CI monitor. The real preset handler
   // correctly clamps such sizes, so measure those widths directly off screen.
