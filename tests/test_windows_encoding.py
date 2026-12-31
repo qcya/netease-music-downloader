@@ -49,9 +49,14 @@ class WindowsEncoding(unittest.TestCase):
         self.assertIn('  push:', workflow)
         self.assertNotIn('    paths:', workflow, 'source changes must trigger regression checks')
         self.assertIn('  contents: read', workflow)
-        version = json.loads((root / 'package.json').read_text(encoding='utf-8'))['version']
+        package = json.loads((root / 'package.json').read_text(encoding='utf-8'))
+        archive = package['build']['artifactName'].replace('${version}', '${playerVersion}').replace('${ext}', 'zip')
         self.assertNotIn('gh release create', workflow, 'preview builds must not publish automatically')
-        self.assertIn(f'青春沿岸の音乐播放器-{version}-win64.zip.sha256', workflow)
+        self.assertIn("$playerVersion = node -p \"require('./package.json').version\"", workflow)
+        self.assertIn(f'$archive = "dist/{archive}"', workflow)
+        self.assertIn('Get-FileHash $archive -Algorithm SHA256', workflow)
+        self.assertIn('WriteAllText("$archive.sha256", "$hash  $(Split-Path $archive -Leaf)"', workflow)
+        self.assertIn('dist/*-win64.zip.sha256', workflow)
         self.assertIn('Run all regression tests', workflow)
 
 

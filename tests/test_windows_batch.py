@@ -22,8 +22,12 @@ def test_build_rejects_missing_exe_and_verifies_icon():
     data = (BASE / '构建Windows_EXE.bat').read_bytes().decode('utf-8')
     assert 'if errorlevel 1 goto :failed' in data
     import json
-    version = json.loads((BASE / 'package.json').read_text(encoding='utf-8'))['version']
-    assert f'if not exist "dist\\青春沿岸の音乐播放器-{version}-win64.zip" goto :missing_exe' in data
+    package = json.loads((BASE / 'package.json').read_text(encoding='utf-8'))
+    archive = package['build']['artifactName'].replace('${version}', '%PLAYER_VERSION%').replace('${ext}', 'zip')
+    assert "node -p \"require('./package.json').version\"') do set \"PLAYER_VERSION=%%V\"" in data
+    assignment = f'set "PLAYER_ARCHIVE=dist\\{archive}"'
+    check = 'if not exist "%PLAYER_ARCHIVE%" goto :missing_exe'
+    assert data.index('set "PLAYER_VERSION=%%V"') < data.index(assignment) < data.index(check)
     assert 'dist\\win-unpacked\\青春沿岸の音乐播放器.exe' in data
     assert '验证EXE图标.ps1' in data
     assert ':icon_error' in data

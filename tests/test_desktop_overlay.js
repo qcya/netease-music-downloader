@@ -47,3 +47,37 @@ test('crossing a display/DPI boundary uses Electron bounds once, then resumes po
  f.c.action(sender,{type:'begin',kind:'move',native:true});f.move({x:1700,y:400});f.c.action(sender,{type:'move'});assert.equal(f.main.boundsWrites,before+1);assert.deepEqual(f.main.b,f.windows[1].b);
  f.move({x:1800,y:400});f.c.action(sender,{type:'end'});assert.equal(f.main.boundsWrites,before+1);assert.deepEqual(f.main.b,f.windows[1].b);f.c.close();
 });
+
+test('shrinking past zero holds the minimum without writes or bouncing to the default',()=>{
+ const f=fixture();f.c.toggle();f.c.init();
+ const action=message=>f.c.action(f.main.webContents,message);
+ action({type:'begin',kind:'resize'});
+ f.move({x:-200,y:-200});action({type:'move'});
+ assert.deepEqual(f.main.b,{x:100,y:100,width:600,height:380});
+ const writes=f.main.boundsWrites;
+ for(let i=0;i<24;i++){f.move({x:-200-i,y:-200-i});action({type:'move'});}
+ assert.equal(f.main.boundsWrites,writes);
+ f.c.collapse();action({type:'end'});action({type:'cancel'});
+ assert.deepEqual(f.saved,[{...f.main.b,layoutVersion:3}]);
+ assert.deepEqual(f.main.b,f.windows[1].b);f.c.close();
+});
+test('only the starting window limits size while the pointer crosses to a shorter display',()=>{
+ const f=fixture(),large={id:1,workArea:{x:0,y:0,width:1600,height:960}},
+  small={id:2,workArea:{x:1600,y:0,width:900,height:540}};
+ f.screen.getAllDisplays=()=>[large,small];f.screen.getDisplayNearestPoint=p=>p.x<1600?large:small;
+ f.c.toggle();f.c.init();
+ const action=message=>f.c.action(f.main.webContents,message);
+ f.move({x:1510,y:350});action({type:'begin',kind:'resize',native:true});
+ f.move({x:1650,y:428});action({type:'move'});
+ assert.deepEqual(f.main.b,{x:100,y:100,width:1140,height:678});
+ f.c.finishGesture();f.move({x:1250,y:200});action({type:'end'});
+ assert.equal(f.saved.length,1);assert.equal(f.saved[0].width,1140);f.c.close();
+});
+test('recover a left-monitor window on its own display regardless of the cursor position',()=>{
+ const {recover,fit}=require('../desktop_overlay');
+ const left={workArea:{x:-1707,y:0,width:1707,height:1019}},right={workArea:{x:0,y:0,width:900,height:540}};
+ const original={x:-1150,y:109,width:760,height:758};
+ assert.deepEqual(recover(original,[left,right],right.workArea),original);
+ assert.deepEqual(fit({},left.workArea),{x:-1363,y:176,width:1020,height:668});
+ assert.equal(fit({width:0,height:0},right.workArea).width,600);
+});

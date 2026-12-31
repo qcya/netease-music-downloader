@@ -102,7 +102,7 @@
   cloudHeading.append(addCloud);
   cloudList.replaceChildren();
   const favorites=cloudPlaylists.find(item=>protectedPlaylist(item)&&ownedPlaylist(item));
-  for(const item of cloudPlaylists){const button=action('',async()=>{for(const b of tabs.querySelectorAll('button'))b.classList.toggle('active',b===button);return playlist(item,0,true);});button.dataset.cloudId=String(item.id);button.append(image(item.coverImgUrl||item.picUrl),el('span','',item.name||'未命名歌单'));button.title=item.name||'未命名歌单';button.classList.toggle('active',String(activePlaylist?.item.id)===String(item.id));button.oncontextmenu=e=>{e.preventDefault();showPlaylistMenu(item,e.clientX,e.clientY);};
+  for(const item of cloudPlaylists){const button=action('',async()=>{selectNav(button);return playlist(item,0,true);});button.dataset.cloudId=String(item.id);button.append(image(item.coverImgUrl||item.picUrl),el('span','',item.name||'未命名歌单'));button.title=item.name||'未命名歌单';button.classList.toggle('active',String(activePlaylist?.item.id)===String(item.id));button.oncontextmenu=e=>{e.preventDefault();showPlaylistMenu(item,e.clientX,e.clientY);};
    if(item===favorites){const row=el('div','mu-cloud-row');row.append(button,addCloud);cloudList.append(row);}
    else cloudList.append(button);
   }
@@ -131,36 +131,92 @@
  bridge.onDownloadTask?.(task=>{for(const b of document.querySelectorAll('[data-download-id]'))if(b.disabled&&b.dataset.downloadId===String(task.id)){const p=Number(task.progress?.percent);b.textContent=task.status==='queued'?'排队中':task.status==='running'&&Number.isFinite(p)?Math.round(Math.max(0,Math.min(100,p)))+'%':task.status==='running'?'下载中':b.textContent;}});
  const song=s=>({id:String(s.id),name:s.name||'未命名歌曲',artists:(s.ar||s.artists||[]).map(x=>x.name).join(' / '),cover_url:s.al?.picUrl||s.album?.picUrl||'',duration_seconds:(s.dt||s.duration||0)/1000});
  const run=fn=>async()=>{let token=serial;try{const pending=fn();token=serial;await pending;}catch(e){if(token!==serial)return;host.status(e.message,true);const p=el('p','netease-error',e.message);sheet.append(p);}};
- function begin(title,local=false,accountPrivate=false,reveal=true){closePlaylistMenu();activePlaylist=null;const token=++serial;privateView=accountPrivate;if(reveal)host.show();sheet.dataset.localView=String(local);sheet.classList.remove('home-view','mu-playlist-page','mu-downloads-page','mu-daily-page');sheet.replaceChildren();const header=el('div','sheet-heading');header.append(el('h2','',title));const back=action('',()=>{if(current===home){serial++;if(host.hide)host.hide();else bridge.panelAction({type:'collapse'});}else return home();});back.className='mu-page-back';back.title='返回 / 收起';back.setAttribute('aria-label',back.title);const ink=el('span','mu-glyph mu-fontello-font','\ue003');ink.setAttribute('aria-hidden','true');back.append(ink);header.append(back);sheet.append(header);sheet.append(el('p','netease-loading',local?'正在读取下载目录…':'正在获取网易云内容…'));return token;}
+ function selectNav(button){
+  for(const item of tabs.querySelectorAll('.mu-navigation-scroll button')){
+   item.classList.toggle('active',item===button);
+   if(item===button)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');
+  }
+ }
+ function begin(title,local=false,accountPrivate=false,reveal=true){closePlaylistMenu();activePlaylist=null;sheet.scrollTop=0;const token=++serial;privateView=accountPrivate;if(reveal)host.show();sheet.dataset.localView=String(local);sheet.classList.remove('home-view','mu-playlist-page','mu-downloads-page','mu-daily-page');sheet.replaceChildren();const header=el('div','sheet-heading');header.append(el('h2','',title));const back=action('',()=>{if(current===home){serial++;if(host.hide)host.hide();else bridge.panelAction({type:'collapse'});}else return home({restore:true});});back.className='mu-page-back';back.title=current===home?'收起到托盘':'返回主页';back.setAttribute('aria-label',back.title);back.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h11a7 7 0 0 1 7 7"/></svg>';header.append(back);sheet.append(header);sheet.append(el('p','netease-loading',local?'正在读取下载目录…':'正在获取网易云内容…'));return token;}
  function ready(token){if(token!==serial)return false;sheet.querySelector('.netease-loading')?.remove();return true;}
- function image(url){const i=el('img','');const cover=host.cover(url);i.src=cover==='../assets/avatar.png'?'../assets/placeholder-cover.svg':cover;i.alt='';i.loading='lazy';i.onerror=()=>{i.onerror=null;i.src='../assets/placeholder-cover.svg';};return i;}
+ function image(url){const i=el('img','');i.draggable=false;i.decoding='async';const cover=host.cover(url);i.src=cover==='../assets/avatar.png'?'../assets/placeholder-cover.svg':cover;i.alt='';i.loading='lazy';i.onerror=()=>{i.onerror=null;i.src='../assets/placeholder-cover.svg';};return i;}
  function action(label,fn){const b=el('button','quiet-button',label);b.type='button';b.onclick=run(fn);return b;}
  function message(text){sheet.append(el('p','empty',text));}
  function songs(items,{play=null,title='歌曲',container=null,showPlayAll=true}={}){
   const tracks=items.map(song);if(!tracks.length){if(container)container.append(el('p','empty','暂时没有歌曲。'));else message('暂时没有歌曲。');return container;}
   if(showPlayAll&&!container)sheet.append(action('播放全部',()=>play?play(0):host.play(tracks)));
-  const list=container||el('div','netease-tracks'),base=list.children.length;
-  tracks.forEach((s,index)=>{const row=el('article','track-row'),button=el('button','row-play');row.dataset.key='online:'+s.id;button.append(el('span','row-number',String(base+index+1)),image(s.cover_url));const info=el('span','row-info');info.append(el('strong','',s.name),el('small','',s.artists));button.append(info);button.onclick=run(()=>play?play(index):host.play(tracks,index));row.append(button);
+  const list=container||el('div','netease-tracks'),base=list.children.length,currentKey=host.state().track?.key;
+  tracks.forEach((s,index)=>{const row=el('article','track-row'),button=el('button','row-play');row.dataset.key='online:'+s.id;button.title=[s.name,s.artists].filter(Boolean).join(' · ');row.classList.toggle('current',row.dataset.key===currentKey);button.append(el('span','row-number',String(base+index+1)),image(s.cover_url));const info=el('span','row-info');info.append(el('strong','',s.name),el('small','',s.artists));button.append(info);button.onclick=run(()=>play?play(index):host.play(tracks,index));row.append(button);
    const add=action('',()=>chooseCloudPlaylist(s));add.title='加入网易云歌单';add.setAttribute('aria-label',add.title);add.classList.add('mu-add-song');add.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 9h18m-9 3v6m-3-3h6"/></svg>';row.append(add);
    const like=action('',()=>toggleLike(s));like.classList.add('mu-like-button');like.dataset.likeId=s.id;like.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>';row.append(like);
    const download=action('下载',async()=>{download.disabled=true;download.textContent='准备中';host.status('正在准备下载 · '+s.name);try{const prefs=await bridge.getSettings(),label={mp3:'MP3',lossless:'FLAC',best:'最高可用'}[prefs.quality]||'最高可用';download.title='正在下载 '+label;download.textContent='下载中';host.status('下载 '+label+' · '+s.name);const result=await host.download(s);if(result?.ok===false)throw Error('未能获得 '+label+'：'+(result.results?.find(x=>!x.ok)?.error||'下载失败'));download.textContent='已下载';const item=result?.results?.[0];host.status('下载完成 · '+s.name+(item?.format?' · '+String(item.format).toUpperCase():''));}catch(e){download.textContent='重试';throw e;}finally{download.disabled=false;}});download.dataset.downloadId=s.id;download.classList.add('mu-download-action');download.title='下载到本机';row.append(download);
    const seconds=Math.max(0,Math.floor(s.duration_seconds||0));row.append(el('span','mu-track-duration',String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')));list.append(row);});if(!container)sheet.append(list);syncLikes();return list;
  }
- function cards(items,onOpen,container=null){const list=container||el('div','netease-cards');for(const item of items){const b=el('button','netease-card');b.append(image(item.coverImgUrl||item.picUrl||item.coverUrl||item.album?.picUrl),el('strong','',item.name||item.nickname||'未命名'),el('small','',item.trackCount?item.trackCount+' 首歌曲':item.description||item.creator?.nickname||''));b.onclick=run(()=>onOpen(item));list.append(b);}if(!container)sheet.append(list);if(!items.length&&!container)message('暂时没有内容。');return list;}
+ function cards(items,onOpen,container=null){
+  const list=container||el('div','netease-cards');
+  for(const item of items){
+   const b=el('button','netease-card'),art=el('span','mu-card-art');
+   b.title=item.name||item.nickname||'未命名';
+   art.append(image(item.coverImgUrl||item.picUrl||item.coverUrl||item.album?.picUrl));
+   if(item.trackCount){
+    const count=el('small','mu-card-count');
+    count.innerHTML='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 11V4l7-1.5V10M6 5.8l7-1.5"/><ellipse cx="4" cy="12" rx="2" ry="1.7"/><ellipse cx="11" cy="11" rx="2" ry="1.7"/></svg>';
+    count.append(el('span','',String(item.trackCount)));
+    count.setAttribute('aria-label',item.trackCount+' 首歌曲');art.append(count);
+   }
+   b.append(art,el('strong','',b.title));
+   b.onclick=run(()=>onOpen(item));list.append(b);
+  }
+  if(!container)sheet.append(list);
+  if(!items.length&&!container)message('暂时没有内容。');
+  return list;
+ }
  function paging(offset,more,load){const bar=el('div','netease-pagination');if(offset>0)bar.append(action('上一页',()=>load(Math.max(0,offset-30))));if(more)bar.append(action('下一页',()=>load(offset+30)));sheet.append(bar);}
- async function home({reveal=true}={}){
+ // Remember the current set and scroll anchor when returning from a playlist.
+ // Keep only public recommendation metadata, never account details or media.
+ let homePage=null;
+ function openHomePlaylist(item){
+  const grid=sheet.querySelector('.netease-cards');
+  if(grid&&homePage)homePage.top=grid.scrollTop;
+  return playlist(item);
+ }
+ async function home({reveal=true,restore=false}={}){
   current=home;const token=begin('推荐歌单',false,false,reveal);
-  for(const button of tabs.querySelectorAll('button'))button.classList.toggle('active',button===homeButton);
+  selectNav(homeButton);
   sheet.classList.add('home-view');
   const heading=sheet.querySelector('.sheet-heading'),refresh=action('',()=>home());refresh.className='mu-home-refresh';refresh.title='刷新推荐歌单';refresh.setAttribute('aria-label',refresh.title);refresh.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8a8 8 0 1 0 0 8M20 3v5h-5"/></svg>';heading.append(refresh);
-  const results=await Promise.allSettled([request('personalized',{limit:30}),request('popular',{limit:50,offset:0})]);
-  if(!ready(token))return;
-  const recommendations=results[0].status==='fulfilled'?(results[0].value.result||results[0].value.playlists||[]):[];
-  const popular=results[1].status==='fulfilled'?(results[1].value.playlists||[]):[];
-  const seen=new Set(),selected=[...recommendations,...popular].filter(item=>{const id=String(item.id);if(seen.has(id))return false;seen.add(id);return true;});
-  if(!selected.length){message('暂时未能获取歌单。');sheet.append(action('重试',home));return;}
-  const grid=cards(selected,playlist);let offset=50,loading=false,complete=popular.length<50;
-  grid.addEventListener('scroll',async()=>{if(loading||complete||token!==serial||seen.size>=240||grid.scrollTop+grid.clientHeight<grid.scrollHeight-100)return;loading=true;try{const data=await request('popular',{limit:50,offset});if(token!==serial)return;const page=data.playlists||[];offset+=50;complete=page.length<50;const added=page.filter(item=>{const key=String(item.id);if(seen.has(key))return false;seen.add(key);return true;});cards(added,playlist,grid);}catch(e){host.status(e.message,true);}finally{loading=false;}});
+  if(!restore||!homePage){
+   const results=await Promise.allSettled([request('personalized',{limit:30}),request('popular',{limit:50,offset:0})]);
+   if(!ready(token))return;
+   const recommendations=results[0].status==='fulfilled'?(results[0].value.result||results[0].value.playlists||[]):[];
+   const popular=results[1].status==='fulfilled'?(results[1].value.playlists||[]):[];
+   const seen=new Set(),items=[...recommendations,...popular].filter(item=>{
+    const id=String(item.id);if(seen.has(id))return false;seen.add(id);return true;
+   });
+   if(!items.length){
+    message('暂时未能获取歌单。');sheet.append(action('重试',home));return;
+   }
+   homePage={items,seen,top:0,offset:50,complete:popular.length<50};
+  }else ready(token);
+  const page=homePage,grid=cards(page.items,openHomePlaylist);
+  let loading=false;
+  if(restore)grid.scrollTop=page.top;
+  grid.addEventListener('scroll',async()=>{
+   if(page!==homePage||token!==serial)return;
+   page.top=grid.scrollTop;
+   if(loading||page.complete||page.seen.size>=240||grid.scrollTop+grid.clientHeight<grid.scrollHeight-100)return;
+   loading=true;
+   try{
+    const data=await request('popular',{limit:50,offset:page.offset});
+    if(token!==serial)return;
+    const items=data.playlists||[];page.offset+=50;page.complete=items.length<50;
+    const added=items.filter(item=>{
+     const key=String(item.id);if(page.seen.has(key))return false;page.seen.add(key);return true;
+    });
+    page.items.push(...added);cards(added,openHomePlaylist,grid);
+   }catch(e){if(token===serial)host.status(e.message,true);}
+   finally{loading=false;}
+  });
  }
  homeButton.onclick=run(home);window.NeteaseHome=run(home);
  async function playlist(item,offset=0,accountPrivate=false){
@@ -181,7 +237,7 @@
   const ids=liked?[...new Set([...likedIds,...recoveryIds])]:(detail.trackIds||[]).map(x=>x.id);
   const first=liked?[]:detail.tracks||[],total=liked?ids.length:Number(detail.trackCount)||ids.length||first.length;
   sheet.querySelector('.sheet-heading h2').textContent='';
-  const title=el('div','mu-playlist-hero');title.append(image(detail.coverImgUrl||item.picUrl||item.coverImgUrl));const copy=el('div','mu-playlist-heading');copy.append(el('h2','',detail.name||item.name||'网易云歌单'),el('p','mu-playlist-meta',total+' 首歌曲'),el('p','mu-playlist-creator',detail.creator?.nickname||item.creator?.nickname||'网易云音乐'));
+  const title=el('div','mu-playlist-hero');title.append(image(detail.coverImgUrl||item.picUrl||item.coverImgUrl));const copy=el('div','mu-playlist-heading'),heading=el('h2','',detail.name||item.name||'网易云歌单');heading.title=heading.textContent;copy.append(heading,el('p','mu-playlist-meta',total+' 首歌曲'),el('p','mu-playlist-creator',detail.creator?.nickname||item.creator?.nickname||'网易云音乐'));
   const actions=el('div','mu-playlist-actions'),playAll=action('播放歌单',()=>play(0)),generation=accountSerial;
   const add=action('添加歌单',()=>{if(!accountLoggedIn){account.click();return;}return changeCollection(item,!activePlaylist?.subscribed,{detail});});add.classList.add('mu-subscribe-button');activePlaylist={item,detail,button:add,generation,liked};
   playAll.disabled=true;actions.append(playAll,add);copy.append(actions);if(liked&&recoveryIds.length)copy.append(el('p','mu-likes-recovery',likesReady?'包含本机上次确认的收藏，空心可重新收藏。':'暂未连上网易云，显示本机上次确认的收藏。'));title.append(copy);sheet.append(title);syncPlaylistButton();
@@ -193,18 +249,18 @@
  }
  async function album(item){current=()=>album(item);const token=begin(item.name||'专辑');const data=await request('album',{id:item.id});if(ready(token))songs(data.songs||[]);}
  async function loadSongs(title,op,args={}){current=()=>loadSongs(title,op,args);const token=begin(title);const data=await request(op,args);if(!ready(token))return;songs(data.data?.dailySongs||data.data?.list?.map(x=>x.data)||data.data||data.songs||[]);}
- async function search(keyword='',type=1,offset=0){current=()=>search(keyword,type,offset);const token=begin('网易云搜索');const form=el('form','searchbox'),input=el('input',''),select=el('select','');input.type='search';input.placeholder='搜索歌曲、歌单、专辑或歌手';input.value=keyword;
+ async function search(keyword='',type=1,offset=0){current=()=>search(keyword,type,offset);selectNav(null);const token=begin(keyword?'搜索 · '+keyword:'网易云搜索');const form=el('form','searchbox'),input=el('input',''),select=el('select','');input.type='search';input.placeholder='搜索歌曲、歌单、专辑或歌手';input.value=keyword;
   for(const [id,name]of [[1,'歌曲'],[1000,'歌单'],[10,'专辑'],[100,'歌手']]){const o=el('option','',name);o.value=id;o.selected=Number(type)===id;select.append(o);}const go=el('button','','搜索');form.append(input,select,go);form.onsubmit=e=>{e.preventDefault();void run(()=>search(input.value,Number(select.value)))();};sheet.insertBefore(form,sheet.querySelector('.netease-loading'));
   if(!keyword){ready(token);return;}const data=await request('search',{keyword,type,limit:30,offset});if(!ready(token))return;const result=data.result||{};if(type===1)songs(result.songs||[]);else if(type===1000)cards(result.playlists||[],playlist);else if(type===10)cards(result.albums||[],album);else cards(result.artists||[],item=>search(item.name,1));const count=result.songCount||result.playlistCount||result.albumCount||result.artistCount||0;paging(offset,offset+30<count,next=>search(keyword,type,next));
  }
 
  async function downloads(){
-  current=downloads;const token=begin('已下载音乐',true);sheet.classList.add('mu-downloads-page');
+  current=downloads;selectNav(tabs.querySelector('[data-view=downloads]'));const token=begin('已下载音乐',true);sheet.classList.add('mu-downloads-page');
   const toolbar=el('div','mu-downloads-toolbar');toolbar.append(action('打开下载目录',()=>host.openDownloads()));if(host.importDownloads)toolbar.append(action('导入音乐',async()=>{await host.importDownloads();return downloads();}));sheet.append(toolbar);
   const tracks=await host.downloadedTracks();if(!ready(token))return;
   if(!tracks.length){message('将音乐放入下载目录，或点击“导入音乐”。已下载音乐无需登录即可播放。');return;}
   const list=el('div','netease-tracks');toolbar.prepend(action('播放全部',()=>host.playRow(tracks[0],tracks)));
-  tracks.forEach((track,index)=>{const row=el('article','track-row'),button=el('button','row-play');row.dataset.key=track.key;row.classList.toggle('current',host.state().track?.key===track.key);const info=el('span','row-info');info.append(el('strong','',track.name),el('small','',track.artists||'本地音乐'));const cover=image(track.cover_url);cover.classList.add('local-cover');cover.dataset.file=track.file;button.append(el('span','row-number',String(index+1)),cover,info);const play=run(()=>host.playRow(track,tracks));button.onclick=play;button.ondblclick=play;row.append(button);const seconds=Math.floor(track.duration_seconds||0);const time=el('span','mu-track-duration',seconds>0?String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0'):'—');time.dataset.localDuration=track.file;row.append(time);list.append(row);});sheet.append(list);
+  tracks.forEach((track,index)=>{const row=el('article','track-row'),button=el('button','row-play');row.dataset.key=track.key;button.title=[track.name,track.artists].filter(Boolean).join(' · ');row.classList.toggle('current',host.state().track?.key===track.key);const info=el('span','row-info');info.append(el('strong','',track.name),el('small','',track.artists||'本地音乐'));const cover=image(track.cover_url);cover.classList.add('local-cover');cover.dataset.file=track.file;button.append(el('span','row-number',String(index+1)),cover,info);const play=run(()=>host.playRow(track,tracks));button.onclick=play;button.ondblclick=play;row.append(button);const seconds=Math.floor(track.duration_seconds||0);const time=el('span','mu-track-duration',seconds>0?String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0'):'—');time.dataset.localDuration=track.file;row.append(time);list.append(row);});sheet.append(list);
  }
  const cloudList=el('div','mu-cloud-playlists');cloudList.id='mu-cloud-playlists';
  const cloudHeading=el('div','mu-nav-heading mu-cloud-heading');cloudHeading.id='mu-cloud-heading';
@@ -251,7 +307,7 @@
   const cancel=el('form','');cancel.method='dialog';cancel.append(el('button','','取消'));dialog.append(cancel);dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
  }
  async function fm({reveal=true}={}){
-  current=fm;const token=begin('每日好歌推荐',false,true,reveal);sheet.classList.add('mu-daily-page');if(!accountLoggedIn){ready(token);message('登录网易云后获取每日好歌推荐；已下载音乐可直接播放。');sheet.append(action('登录网易云',()=>account.click()));return;}
+  current=fm;selectNav(fmButton);const token=begin('每日好歌推荐',false,true,reveal);sheet.classList.add('mu-daily-page');if(!accountLoggedIn){ready(token);message('登录网易云后获取每日好歌推荐；已下载音乐可直接播放。');sheet.append(action('登录网易云',()=>account.click()));return;}
   const generation=accountSerial,seen=new Set();
   const rows=await fillFmBatch(seen,()=>generation===accountSerial&&token===serial);
   if(!ready(token)||generation!==accountSerial)return;
@@ -285,7 +341,7 @@
  }
  const fmButton=action('每日好歌推荐',fm);fmButton.dataset.view='fm';nav.prepend(fmButton);
  window.NeteaseViews={downloads:()=>run(downloads)(),home:()=>run(home)(),search:(q,type=1)=>run(()=>search(q,type))(),refresh:()=>run(current||home)(),cancel:()=>{serial++;},open:title=>title==='私人 FM'?run(fm)():run(home)()};
- function accountChanged(value){closePlaylistMenu();document.querySelector('.mu-delete-playlist')?.close();const reload=privateView?(current===fm?fm:home):null,reveal=!sheet.hidden;if(reload)serial++;document.querySelector('.mu-cloud-picker')?.close();void refreshAccount(value);if(reload)void run(()=>reload({reveal}))();}
+ function accountChanged(value){if(current!==home)homePage=null;closePlaylistMenu();document.querySelector('.mu-delete-playlist')?.close();const reload=privateView?(current===fm?fm:home):null,reveal=!sheet.hidden;if(reload)serial++;document.querySelector('.mu-cloud-picker')?.close();void refreshAccount(value);if(reload)void run(()=>reload({reveal}))();}
  bridge.onAccountStatus?.(accountChanged);
  const initialAccountSerial=accountSerial;Promise.resolve(bridge.accountStatus?.()).then(value=>{if(initialAccountSerial===accountSerial)return accountChanged(value);}).catch(()=>{if(initialAccountSerial===accountSerial)guest();});
 })();

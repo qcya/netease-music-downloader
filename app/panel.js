@@ -2,7 +2,7 @@
 (()=>{
  const $=id=>document.getElementById(id),bridge=window.musicBridge,audio=$('music-audio');
  let startupInteraction=false;document.addEventListener('click',()=>{startupInteraction=true;},{capture:true,once:true});
- let settings=null,tab='local',files=[],categories={categories:[],assignments:{},order:[]},lists=[],rows=[],searchPage=1,total=0,batch=0,loadSerial=0,lyrics=[],lyricIndex=-1,currentHeight=740,lastTrackKey='',lastPlaying=false,lastBusy=false,mutedVolume=.75,libraryChoice='all';
+ let settings=null,tab='local',files=[],categories={categories:[],assignments:{},order:[]},lists=[],rows=[],searchPage=1,total=0,batch=0,loadSerial=0,lyrics=[],lyricIndex=-1,lastTrackKey='',lastPlaying=false,lastBusy=false,mutedVolume=.75,libraryChoice='all';
  let discoveryPage=1,discoverySongsPage=1,activeDiscovery=null,discoveryList=[],discoveryHasMore=false,selectedLocalPlaylistId=null;
  const availability=new Map(),availabilityVersions=new Map(),tasks=new Map(),localArtwork=new Map(),localSongIds=new Map(),localDurations=new Map(),localFileVersions=new Map(),coverPending=new Set(),expandedPlaylists=new Set();let seeking=false,taskRenderTimer=null,myPlaylists=[],selection=null,availabilityRevision=0,availabilityProbePending=false;
  const sheet=document.querySelector('.panel');let slide=null;
@@ -418,16 +418,34 @@
    const p=t.progress;if(t.status==='running'&&p&&typeof p.percent==='number'&&Number.isFinite(p.percent)){const percent=Math.max(0,Math.min(100,p.percent)),bar=element('progress','task-progress');bar.max=100;bar.value=percent;bar.setAttribute('aria-label','下载进度');item.append(bar,element('p','',Math.round(percent)+'%'+(Number.isFinite(p.speed)&&p.speed>0?' · '+(p.speed/1048576).toFixed(2)+' MB/s':'')));}
    if(t.error)item.append(element('p','',t.error));const button=element('button','',t.status==='failed'?'重试':'取消');button.hidden=!['failed','running','queued'].includes(t.status);button.onclick=safe(()=>t.status==='failed'?bridge.retryDownload(String(t.id)):bridge.cancelDownload(String(t.id)));item.append(button);$('task-list').append(item);}
  }
- function gesture(node,kind){
-  let held=false;node.addEventListener('pointerdown',e=>{if(e.button!==0||kind==='move'&&e.target.closest('button'))return;held=true;node.setPointerCapture(e.pointerId);bridge.panelAction({type:'begin',kind,native:true,x:window.screenX+e.clientX,y:window.screenY+e.clientY});});
-  node.addEventListener('pointerup',()=>{if(held){held=false;bridge.panelAction({type:'end'});}});for(const event of ['pointercancel','lostpointercapture'])node.addEventListener(event,()=>{if(held){held=false;bridge.panelAction({type:'cancel'});}});
+ // The window manager owns the physical bounds. The panel fills the viewport
+ // in CSS and only the final dimensions are needed for the settings summary.
+ bridge.onPanelState(s=>{
+  $('height-label').textContent=Math.round(s.height);
+  if(!s.rect)return;
+  const {width,height}=s.rect;
+  $('size-readout').textContent=width+' × '+height;
+  const select=$('length-preset');
+  const preset=Array.from(select.options).find(o=>Number(o.value)===width&&Number(o.dataset.height)===height);
+  select.value=preset?.value||'custom';
+ });
+
+ function showGlass(value=79){
+  $('glass-depth').value=value;
+  $('glass-value').textContent=value+'%';
+  sheet.style.setProperty('--glass-depth',value+'%');
  }
- gesture($('resize-grip'),'resize');gesture($('anchor'),'move');
-
- bridge.onPanelState(s=>{currentHeight=s.height;$('height-label').textContent=Math.round(s.height);if(s.rect){const r=s.rect;Object.assign(sheet.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px'});}});
-
+ $('glass-depth').oninput=e=>showGlass(e.target.valueAsNumber);
+ $('glass-depth').onchange=safe(async()=>{
+  const requested=$('glass-depth').valueAsNumber;
+  try{settings.glassDepth=await bridge.setGlassDepth(requested);}
+  catch(error){showGlass(settings.glassDepth);throw error;}
+ });
  $('quit').onclick=()=>bridge.windowAction('quit');
- $('length-preset').onchange=()=>bridge.panelAction({type:'height',value:Number($('length-preset').value)});
+ $('length-preset').onchange=e=>{
+  const choice=e.target.selectedOptions[0];
+  if(choice?.dataset.height)bridge.panelAction({type:'size',width:Number(choice.value),height:Number(choice.dataset.height)});
+ };
  document.getElementById('home-button')?.classList.remove('active');for(const button of document.querySelectorAll('[data-tab]'))button.onclick=safe(()=>{batch=0;searchPage=1;return loadTab(button.dataset.tab);});
  $('query').oninput=()=>{if(tab!=='search')renderRows();};
  // Prevent submit synchronously before entering the async error boundary.
@@ -484,13 +502,13 @@
    }
   })().finally(()=>{lyricLockWorker=null;});
  };
- $('settings-button').onclick=safe(async()=>{if(lyricLockWorker)await lyricLockWorker;settings=await bridge.getSettings();$('download-dir').value=settings.downloadDir;$('parallel').value=settings.parallelDownloads;$('api-bases').value=settings.apiBases.join('\n');$('desktop-lyrics').checked=settings.desktopLyricsEnabled;setLyricLockDisplay(settings.floatingLyrics.mouseThrough);fillAppearance();showSheet('settings-view');void refreshAccount();});
+ $('settings-button').onclick=safe(async()=>{if(lyricLockWorker)await lyricLockWorker;settings=await bridge.getSettings();showGlass(settings.glassDepth);$('download-dir').value=settings.downloadDir;$('parallel').value=settings.parallelDownloads;$('api-bases').value=settings.apiBases.join('\n');$('desktop-lyrics').checked=settings.desktopLyricsEnabled;setLyricLockDisplay(settings.floatingLyrics.mouseThrough);fillAppearance();showSheet('settings-view');void refreshAccount();});
  $('account-entry').onclick=()=>{$('settings-button').click();};
  $('settings-button').addEventListener('click',()=>{void safe(async()=>{const startup=await bridge.startupStatus();$('startup-toggle').checked=startup.enabled;$('startup-toggle').disabled=!startup.supported;$('startup-hint').textContent=startup.supported?'启用后开机静默运行；轻按右 Shift 显示或隐藏，空闲时低功耗待命。':'开发版请在打包后设置开机启动。';})();});
  $('startup-toggle').onchange=safe(async()=>{const wanted=$('startup-toggle').checked;try{const result=await bridge.setStartup(wanted);$('startup-toggle').checked=result.enabled;}catch(e){$('startup-toggle').checked=!wanted;throw e;}});
  let accountRefresh=0;
  function displayAccount(result){
-  $('account-entry-label').textContent=result.loggedIn?(result.nickname||'已登录'):'未登录';const avatar=$('account-avatar'),placeholder=$('account-placeholder');avatar.hidden=!result.loggedIn||!result.avatarUrl;placeholder.hidden=!avatar.hidden;if(!avatar.hidden){avatar.src=result.avatarUrl;avatar.onerror=()=>{avatar.hidden=true;placeholder.hidden=false;};}else avatar.removeAttribute('src');
+  $('account-entry-label').textContent=result.loggedIn?(result.nickname||'已登录'):'未登录';const avatar=$('account-avatar'),placeholder=$('account-placeholder');avatar.hidden=!result.loggedIn||!result.avatarUrl;placeholder.toggleAttribute('hidden',!avatar.hidden);if(!avatar.hidden){avatar.src=result.avatarUrl;avatar.onerror=()=>{avatar.hidden=true;placeholder.removeAttribute('hidden');};}else avatar.removeAttribute('src');
   $('account-status').textContent=result.loggedIn?'已登录'+(result.nickname?' · '+result.nickname:''):(result.message||result.error||'未登录');
   $('account-login').hidden=!!result.loggedIn;$('account-login').disabled=false;$('account-web-login').hidden=!!result.loggedIn;$('account-qq-login').hidden=!!result.loggedIn;$('account-logout').hidden=!(result.loggedIn||result.savedCredential);
   $('account-cookie-login').hidden=!!result.loggedIn;
@@ -568,5 +586,5 @@
  audio.onended=()=>{void player.step(1,'ended');};audio.onerror=()=>{if(audio.src){forgetPlaybackAvailability();status('这首歌暂时无法播放，可以重新选择或检测音源。',true);}};
  bridge.onDownloadTask(t=>{tasks.set(t.key||t.id,{...t,time:t.time||Date.now()});$('task-badge').hidden=![...tasks.values()].some(v=>['running','queued'].includes(v.status));if(!$('tasks-view').hidden&&!taskRenderTimer)taskRenderTimer=setTimeout(()=>{taskRenderTimer=null;renderTasks();},150);});
  bridge.onBackendStatus(s=>{if(s.ok===false)status(s.message,true);});bridge.onOpenLyricsSettings(()=>$('settings-button').click());
- safe(async()=>{session=await bridge.loadPlaybackSession();audio.volume=Number.isFinite(session.volume)?Math.max(0,Math.min(1,session.volume)):.75;player.setMode(session.mode);settings=await bridge.getSettings();await player.setQuality(settings.playbackQuality||'standard');updateLyricsButton();await refreshLocal();rows=files.map(localRow);const remembered=rows.find(r=>r.file===session.file);if(remembered)await player.play(remembered,rows,{paused:true,resumeTime:session.time});sessionReady=true;const info=await bridge.appInfo();$('build-label').textContent='青春沿岸の音乐播放器 · '+info.version;if(!settings.disclaimerAcceptedVersion)$('welcome').showModal();void refreshAccount();status('');if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));if(!startupInteraction)await window.NeteaseHome?.();})();
+ safe(async()=>{session=await bridge.loadPlaybackSession();audio.volume=Number.isFinite(session.volume)?Math.max(0,Math.min(1,session.volume)):.75;player.setMode(session.mode);settings=await bridge.getSettings();showGlass(settings.glassDepth);await player.setQuality(settings.playbackQuality||'standard');updateLyricsButton();await refreshLocal();rows=files.map(localRow);const remembered=rows.find(r=>r.file===session.file);if(remembered)await player.play(remembered,rows,{paused:true,resumeTime:session.time});sessionReady=true;const info=await bridge.appInfo();$('build-label').textContent='青春沿岸の音乐播放器 · '+info.version;if(!settings.disclaimerAcceptedVersion)$('welcome').showModal();void refreshAccount();status('');if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));if(!startupInteraction)await window.NeteaseHome?.();})();
 })();

@@ -17,7 +17,7 @@ async function wait(fn,label){for(let i=0;i<200;i++){try{if(await fn())return;}c
  await wait(()=>ui("!!document.getElementById('account-entry')&&typeof document.getElementById('account-entry').onclick==='function'"),'account footer missing');
  assert.equal(await ui("document.getElementById('account-entry-label').textContent"),'未登录');
  const tint=await ui("getComputedStyle(document.querySelector('.panel')).backgroundColor");
- const rgba=tint.match(/[\d.]+/g).map(Number);assert.equal(rgba[3],.12,'fixed dark treatment must keep its existing alpha: '+tint);assert.equal(panel.isAlwaysOnTop(),false);
+ const rgba=tint.match(/[\d.]+/g).map(Number);assert.equal(rgba[3],.79,'dark glass should use its default tint: '+tint);assert.equal(panel.isAlwaysOnTop(),false);
  assert.equal(BrowserWindow.getAllWindows().length,2,'expected one player and its bounded glass host');const glass=BrowserWindow.getAllWindows().find(w=>w!==panel);assert.deepEqual(glass.getBounds(),panel.getBounds(),'glass must exactly follow the player');assert.equal(glass.getOpacity(),1);assert.ok(panel.getBounds().width<require('electron').screen.getDisplayMatching(panel.getBounds()).bounds.width,'blur surface extends beyond player window');
  await ui("(async()=>{const source=await musicBridge.playLocal('静音验证.wav');const a=document.getElementById('music-audio');a.muted=true;a.src=source.url;await a.play()})()");
  await pause(700);const before=await ui("document.getElementById('music-audio').currentTime");callbacks.RightShift();assert.ok(!panel.isDestroyed(),'hiding playback killed audio renderer');assert.equal(BrowserWindow.getAllWindows().length,1,'hidden player acquired an extra window');

@@ -1,10 +1,11 @@
 # 开发与验证
 
-当前版本 3.0.11。右 Shift 和右上角叉号隐藏主窗口及其任务栏按钮，系统托盘保留打开和退出入口。音频始终由主播放器的 audio 元素持有。未播放且隐藏时不加载模型。后台启动提示关闭后，释放提示窗口的渲染器。
+当前版本 3.1.0（本机版）。右 Shift 和右上角叉号隐藏主窗口及其任务栏按钮，系统托盘保留打开和退出入口。音频始终由主播放器的 audio 元素持有。未播放且隐藏时不加载模型。后台启动提示关闭后，释放提示窗口的渲染器。
 
 ## 架构
 
-- `desktop_overlay.js` 管理显隐、自由拖动与缩放；`window_stack.js` 用 Windows DeferWindowPos 批量移动前景和模糊层。普通移动只改位置，不发送未变化的布局；跨屏 DPI 或尺寸变化交给 Electron 完整更新。
+- `desktop_overlay.js` 管理显隐、拖动、预设和布局持久化。`window_stack.js` 通过 Windows DeferWindowPos 同批更新前景和模糊层。移动只改位置，缩放使用物理鼠标坐标，采用按下时的窗口尺寸计算位移。跨 DPI 边界时核对实际矩形，松手后统一提交布局。`app/restored-player.css` 负责内容排列。
+- `player_theme.js` 限制玻璃深浅的范围。渲染器实时预览，完成调整后独立保存，其他设置写入会保留这一项。
 - `native_glass.js` 关闭系统外框；`native_blur.js` 与 `native/neutral_composition.cpp` 提供独立无染色模糊。圆角共用 `app/window-shape.js`，前景保持完整不透明。
 - `app/panel.*`、`app/restored-player.*`、`app/netease-hub.js` 是主页、网易云歌单、设置和本地下载界面；`app/player-controls.js` 管理播放按钮和粉色音量进度。
 - `app/fullscreen.*`、`app/karaoke-lyrics.*` 显示完整双语歌词并逐渐点亮；`app/floating-lyrics.*`、`app/word-lyrics.js` 用于桌面逐字字幕。
@@ -31,4 +32,4 @@ npm run build:win
 
 Electron 脚本串行、隐藏运行，使用独立资料目录，不读取真实账号、不执行真实云端写操作。`verify_cloud_controls.js` 验证喜欢、取消收藏、自建歌单删除确认与失败回退；`verify_drag_performance.js` 检查批量移动与两层对齐；`verify_classic_fullscreen.js` 和 `verify_translation_captions.js` 分别验证全屏点亮和桌面逐字；`verify_reference_package.js` 在实际发行 EXE 上验证播放、音质、歌词、资料持久化及清缓存后重启。
 
-隐藏调用耗时和截图不代表实际显示帧率；多显示器混合 DPI 与桌面合成仍需目标机器验收。上游 UI 参考与许可位于 `upstream/muonium/ui-reference/`，不打入运行包。
+启动 `node_modules/.bin/electron.cmd scripts/verify_corner_resize.js` 可验证真实窗口配对、混合 DPI 下的位移误差、重新打开、双击恢复和 Ctrl+K。测试仅替换指针采样来源，使用隐藏窗口和本地模拟歌单。额外的跨屏往返及松手用例适用于左侧 150%、右侧 100% 的相邻双屏。结果中的耗时包含等待与采样，不能用来推算显示帧率。上游 UI 参考与许可位于 `upstream/muonium/ui-reference/`，不打入运行包。

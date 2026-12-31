@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('musicBridge', Object.freeze({
   popularPlaylists:options=>ipcRenderer.invoke('discovery:popular',options),
   popularPlaylist:(id,options)=>ipcRenderer.invoke('discovery:popular-playlist',id,options),
   playlistOrganize:(order,name=null,id=null)=>ipcRenderer.invoke('playlists:organize',order,name,id),
+  setGlassDepth:value=>ipcRenderer.invoke('theme:depth',value),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: s => ipcRenderer.invoke('settings:set',s),
   chooseDirectory: () => ipcRenderer.invoke('system:choose-directory'),

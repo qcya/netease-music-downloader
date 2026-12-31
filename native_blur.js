@@ -8,8 +8,8 @@ function attachNeutralBlur(window,{theme='transparent'}={}){
   api={attach:dll.func('int __stdcall PlayerBlurAttach(uintptr_t,int,int,float,float,float)'),resize:dll.func('void __stdcall PlayerBlurResize(uintptr_t)'),detach:dll.func('void __stdcall PlayerBlurDetach(uintptr_t)')};
  }
  const handle=window.getNativeWindowHandle(),hwnd=handle.length===8?handle.readBigUInt64LE():handle.readUInt32LE(),b=window.getBounds();
- // Use the lightly blurred backdrop itself, rather than mixing 75% of the
- // sharp desktop back over it. This adds no color/tint and never fades the UI.
+ // Blur the backdrop at full strength. The renderer tints only its background,
+ // so typography and album art stay opaque.
  const result=api.attach(hwnd,b.width,b.height,require('./app/window-shape').radius,require('./player_theme').blurAmount(theme),1);
  if(result<0)throw Error('Native neutral blur unavailable: '+result);
  let disposed=false;

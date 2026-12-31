@@ -334,7 +334,7 @@ function pruneCache(limitMB=1024, excludeId=null) {
 
 
 function config() {
-  const defaultSettings = { downloadDir: getDefaultDir(), favoritesDir:path.join(getDefaultDir(),'收藏'), setupCompleted:false, disclaimerAcceptedVersion:0,desktopLyricsEnabled:true,miniPlayerEnabled:false,floatingLyricsPosition:null,playerBackgroundPath:'', quality: 'best', playbackQuality:'standard', playerTheme:'dark', apiBases: [], cacheLimitMB: 1024, parallelDownloads: 3, floatingLyrics:normalizeLyrics() };
+  const defaultSettings = { downloadDir: getDefaultDir(), favoritesDir:path.join(getDefaultDir(),'收藏'), setupCompleted:false, disclaimerAcceptedVersion:0,desktopLyricsEnabled:true,miniPlayerEnabled:false,floatingLyricsPosition:null,playerBackgroundPath:'', quality: 'best', playbackQuality:'standard', playerTheme:'dark', glassDepth:79, apiBases: [], cacheLimitMB: 1024, parallelDownloads: 3, floatingLyrics:normalizeLyrics() };
   try {
     const stored = portableStorage.normalizeSettings(JSON.parse(fs.readFileSync(configFile(), 'utf8')));
     if (stored && typeof stored === 'object') {
@@ -343,7 +343,7 @@ function config() {
       const bases = Array.isArray(stored.apiBases) ? stored.apiBases.filter(x => typeof x === 'string') : [];
       const cacheLimitMB = [512,1024,2048,5120].includes(stored.cacheLimitMB) ? stored.cacheLimitMB : 1024;
       const parallelDownloads = [1,2,3,4,6].includes(stored.parallelDownloads) ? stored.parallelDownloads : 3;
-      return {downloadDir:dir, favoritesDir:typeof stored.favoritesDir==='string'&&path.isAbsolute(stored.favoritesDir)?stored.favoritesDir:path.join(dir,'收藏'),setupCompleted:stored.setupCompleted===true,disclaimerAcceptedVersion:Number(stored.disclaimerAcceptedVersion)===1?1:0,desktopLyricsEnabled:typeof stored.desktopLyricsEnabled==='boolean'?stored.desktopLyricsEnabled:true,miniPlayerEnabled:stored.miniPlayerEnabled===true,floatingLyricsPosition:normalizePosition(stored.floatingLyricsPosition),playerBackgroundPath:typeof stored.playerBackgroundPath==='string'&&path.isAbsolute(stored.playerBackgroundPath)&&BACKGROUND_EXTS.has(path.extname(stored.playerBackgroundPath).toLowerCase())?stored.playerBackgroundPath:'',quality,playerTheme:require('./player_theme').normalizeTheme(stored.playerTheme),playbackQuality:['standard','higher','exhigh','lossless','hires'].includes(stored.playbackQuality)?stored.playbackQuality:'standard',apiBases:bases,cacheLimitMB,parallelDownloads,floatingLyrics:normalizeLyrics(stored.floatingLyrics)};
+      return {downloadDir:dir, favoritesDir:typeof stored.favoritesDir==='string'&&path.isAbsolute(stored.favoritesDir)?stored.favoritesDir:path.join(dir,'收藏'),setupCompleted:stored.setupCompleted===true,disclaimerAcceptedVersion:Number(stored.disclaimerAcceptedVersion)===1?1:0,desktopLyricsEnabled:typeof stored.desktopLyricsEnabled==='boolean'?stored.desktopLyricsEnabled:true,miniPlayerEnabled:stored.miniPlayerEnabled===true,floatingLyricsPosition:normalizePosition(stored.floatingLyricsPosition),playerBackgroundPath:typeof stored.playerBackgroundPath==='string'&&path.isAbsolute(stored.playerBackgroundPath)&&BACKGROUND_EXTS.has(path.extname(stored.playerBackgroundPath).toLowerCase())?stored.playerBackgroundPath:'',quality,playerTheme:require('./player_theme').normalizeTheme(stored.playerTheme),glassDepth:require('./player_theme').glassDepth(stored.glassDepth),playbackQuality:['standard','higher','exhigh','lossless','hires'].includes(stored.playbackQuality)?stored.playbackQuality:'standard',apiBases:bases,cacheLimitMB,parallelDownloads,floatingLyrics:normalizeLyrics(stored.floatingLyrics)};
     }
   } catch { /* first run */ }
   return defaultSettings;
@@ -403,7 +403,7 @@ function writeConfig(value) {
   });
   const cacheLimitMB = [512,1024,2048,5120].includes(value.cacheLimitMB) ? value.cacheLimitMB : 1024;
   const parallelDownloads = [1,2,3,4,6].includes(value.parallelDownloads) ? value.parallelDownloads : 3;
-  const result = {downloadDir:dir,favoritesDir,setupCompleted,disclaimerAcceptedVersion:Number(value.disclaimerAcceptedVersion)===1?1:0,desktopLyricsEnabled:typeof value.desktopLyricsEnabled==='boolean'?value.desktopLyricsEnabled:config().desktopLyricsEnabled,miniPlayerEnabled:config().miniPlayerEnabled,floatingLyricsPosition:config().floatingLyricsPosition,playerBackgroundPath:typeof value.playerBackgroundPath==='string'&&path.isAbsolute(value.playerBackgroundPath)&&BACKGROUND_EXTS.has(path.extname(value.playerBackgroundPath).toLowerCase())?value.playerBackgroundPath:'',quality,playerTheme:config().playerTheme,playbackQuality:normalizeQuality(value.playbackQuality||config().playbackQuality),apiBases:[...new Set(clean)],cacheLimitMB,parallelDownloads,floatingLyrics:normalizeLyrics({...value.floatingLyrics,mouseThrough:config().floatingLyrics.mouseThrough})};
+  const result = {downloadDir:dir,favoritesDir,setupCompleted,disclaimerAcceptedVersion:Number(value.disclaimerAcceptedVersion)===1?1:0,desktopLyricsEnabled:typeof value.desktopLyricsEnabled==='boolean'?value.desktopLyricsEnabled:config().desktopLyricsEnabled,miniPlayerEnabled:config().miniPlayerEnabled,floatingLyricsPosition:config().floatingLyricsPosition,playerBackgroundPath:typeof value.playerBackgroundPath==='string'&&path.isAbsolute(value.playerBackgroundPath)&&BACKGROUND_EXTS.has(path.extname(value.playerBackgroundPath).toLowerCase())?value.playerBackgroundPath:'',quality,playerTheme:config().playerTheme,glassDepth:config().glassDepth,playbackQuality:normalizeQuality(value.playbackQuality||config().playbackQuality),apiBases:[...new Set(clean)],cacheLimitMB,parallelDownloads,floatingLyrics:normalizeLyrics({...value.floatingLyrics,mouseThrough:config().floatingLyrics.mouseThrough})};
   ensureData();
   const currentDir=config().downloadDir;
   const changed=path.resolve(currentDir)!==path.resolve(dir);
@@ -672,7 +672,7 @@ async function beginStream(id,options){
 
 function createWindow() {
   win = new BrowserWindow({
-    ...topPanel.bounds(),resizable:false,maximizable:false,minimizable:true,fullscreenable:false,alwaysOnTop:false,skipTaskbar:true,transparent:true,roundedCorners:false,hasShadow:false,thickFrame:false,
+    ...topPanel.bounds(),resizable:true,maximizable:false,minimizable:true,fullscreenable:false,alwaysOnTop:false,skipTaskbar:true,transparent:true,roundedCorners:false,hasShadow:false,thickFrame:false,
     title:'青春沿岸の音乐播放器',icon:appIcon(),backgroundColor:'#00000000',
     show: false, autoHideMenuBar: true, frame:false,
     webPreferences: {
@@ -687,7 +687,7 @@ function createWindow() {
     win.setAppDetails({appId: APPLICATION_ID, appIconPath: appIcon(), appIconIndex:0});
   }
   win.on?.('focus',()=>{floatingLyrics.setMainFocused(true);topPanel.syncStack();});
-  win.on?.('blur',()=>floatingLyrics.setMainFocused(false));
+  win.on?.('blur',()=>{topPanel.finishGesture();floatingLyrics.setMainFocused(false);});
   win.on?.('minimize',()=>topPanel.collapse());
   win.webContents.on('will-navigate', event=>event.preventDefault());
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
@@ -789,6 +789,12 @@ app.whenReady().then(() => {
   ipcMain.handle('startup:get',event=>{assertMainSender(event);return startup.get();});
   ipcMain.handle('startup:set',(event,enabled)=>{assertMainSender(event);return startup.set(enabled);});
   ipcMain.on('panel:action',(event,message)=>topPanel.action(event.sender,message));
+  ipcMain.handle('theme:depth',(event,value)=>{
+    assertMainSender(event);
+    const depth=require('./player_theme').glassDepth(value);
+    writeJSONAtomic(configFile(),{...readJSON(configFile(),{}),glassDepth:depth});
+    return depth;
+  });
   ipcMain.handle('theme:get',()=>config().playerTheme);
   ipcMain.handle('theme:set',(event,value)=>{assertMainSender(event);const theme=require('./player_theme').normalizeTheme(value);writeJSONAtomic(configFile(),{...readJSON(configFile(),{}),playerTheme:theme});topPanel.setTheme(theme);win.webContents.send('theme:changed',theme);return theme;});
   ipcMain.on('fullscreen:open',(event,state)=>{assertMainSender(event);fullscreenPlayer.open(state);});
