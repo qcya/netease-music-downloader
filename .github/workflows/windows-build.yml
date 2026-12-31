@@ -65,11 +65,13 @@ jobs:
           @{ downloadDir=(Join-Path $testDir 'music'); desktopLyricsEnabled=$false; disclaimerAcceptedVersion=1 } | ConvertTo-Json | Set-Content (Join-Path $testDir 'settings.json') -Encoding utf8
           $env:MUSIC_DOWNLOADER_TEST_USER_DATA = $testDir
           $env:MUSIC_DOWNLOADER_TEST_HIDE_WINDOWS = '1'
-          $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList @('--remote-debugging-port=19273','--show','--mute-audio','--disable-gpu') -WindowStyle Hidden -PassThru
+          $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList @('--remote-debugging-port=19273','--show','--mute-audio','--disable-gpu') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $testDir 'app-output.log') -RedirectStandardError (Join-Path $testDir 'app-error.log')
           try {
             node scripts/verify_reference_package.js 19273 $testDir
             if ($LASTEXITCODE) { throw 'Packaged panel test failed' }
             if (!$p.WaitForExit(30000)) { throw 'Packaged application did not exit' }
+            $p.Refresh()
+            if ($p.ExitCode -ne 0) { throw "Packaged application exited with code $($p.ExitCode)" }
           } finally {
             if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
             Copy-Item (Join-Path $testDir 'packaged-result.json') packaged-result.json -ErrorAction SilentlyContinue

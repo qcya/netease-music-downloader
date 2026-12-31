@@ -99,10 +99,29 @@ async function quit(run){await run("setTimeout(()=>musicBridge.windowAction('qui
  fs.writeFileSync(path.join(paths.playlists,'cache-test-sentinel.json'),'{"keep":true}');await quit(run);
  // All recursive deletion is restricted to the explicitly verified fixture root.
  const cache=path.resolve(paths.cache),relative=path.relative(dir,cache);assert.ok(relative&&!relative.startsWith('..')&&!path.isAbsolute(relative)&&path.basename(cache)==='缓存');fs.rmSync(cache,{recursive:true,force:true,maxRetries:30,retryDelay:100});
- const env={...process.env,MUSIC_DOWNLOADER_TEST_USER_DATA:dir,MUSIC_DOWNLOADER_TEST_DISABLE_ORIGINAL:'1'};delete env.ELECTRON_RUN_AS_NODE;restarted=spawn(exe,[`--remote-debugging-port=${port}`,'--show','--mute-audio'],{env,windowsHide:true,stdio:'ignore'});run=await attach();
+ const env={...process.env,MUSIC_DOWNLOADER_TEST_USER_DATA:dir,MUSIC_DOWNLOADER_TEST_DISABLE_ORIGINAL:'1'};delete env.ELECTRON_RUN_AS_NODE;
+ // An ignored stdout/stderr pair can crash the native bridge on Windows exit.
+ // Drain pipes so the child has valid output handles without collecting logs.
+ restarted=spawn(exe,[`--remote-debugging-port=${port}`,'--show','--mute-audio'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+ restarted.stdout?.resume();
+ restarted.stderr?.resume();
+ const restartExit=new Promise(resolve=>{
+  restarted.once('error',error=>resolve({error:error.message}));
+  restarted.once('close',(code,signal)=>resolve({code,signal}));
+ });
+ run=await attach();
  await wait(()=>run("document.getElementById('glass-value').textContent==='73%'&&document.querySelector('.panel').style.getPropertyValue('--glass-depth')==='73%'"),'glass depth not restored after app restart');
  checks.push('custom glass depth restored after restart');
  await wait(()=>run("window.NeteaseDesktopHost.state().track?.file==='离线验证.wav'&&document.getElementById('music-audio').paused"),'local paused session not restored');assert.equal(await run('window.NeteaseDesktopHost.state().mode'),'reverse');assert.equal(await run('window.NeteaseDesktopHost.state().volume'),.37);assert.equal(await run('window.NeteaseDesktopHost.getQuality().requested'),'lossless');assert.ok(fs.existsSync(cache));assert.ok(fs.existsSync(path.join(paths.playlists,'cache-test-sentinel.json')));assert.ok(fs.existsSync(path.join(downloads,'离线验证.wav')));
  await run('window.NeteaseViews.downloads()');await wait(()=>run("document.querySelector('.mu-downloads-page .row-play')"),'downloads after cache deletion missing');await run("[...document.querySelectorAll('.mu-downloads-page .row-play')].find(n=>n.textContent.includes('离线验证')).click()");await wait(()=>run("!document.getElementById('music-audio').paused"),'playback after cache deletion failed');checks.push('cache deletion/restart preserves downloads, playlists, volume, mode and quality');
- await quit(run);const result={ok:true,version:info.version,checks,layout};fs.writeFileSync(path.join(dir,'packaged-result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
-})().catch(error=>{console.error(error.stack);console.error(JSON.stringify({requests}));process.exitCode=1;}).finally(async()=>{if(client){await client.run("setTimeout(()=>musicBridge.windowAction('quit'),50);true").catch(()=>{});client.close();}if(restarted&&!restarted.killed)restarted.kill();server.close();});
+ await quit(run);
+ // A closed debugging endpoint does not prove that native teardown succeeded.
+ let exitTimer;
+ const exit=await Promise.race([restartExit,new Promise(resolve=>{
+  exitTimer=setTimeout(()=>resolve({error:'timeout waiting for process exit'}),15000);
+ })]);
+ clearTimeout(exitTimer);
+ assert.deepEqual(exit,{code:0,signal:null},'restarted player must exit cleanly');
+ checks.push('restarted player exited normally with code 0');
+ const result={ok:true,version:info.version,checks,layout};fs.writeFileSync(path.join(dir,'packaged-result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+})().catch(error=>{console.error(error.stack);console.error(JSON.stringify({requests}));process.exitCode=1;}).finally(async()=>{if(client){await client.run("setTimeout(()=>musicBridge.windowAction('quit'),50);true").catch(()=>{});client.close();}if(restarted&&restarted.exitCode===null&&restarted.signalCode===null&&!restarted.killed)restarted.kill();server.close();});
