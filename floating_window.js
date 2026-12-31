@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path');
 const stack=require('./window_stack');
-const {normalizePosition,resolvePosition,snapLyricPosition}=require('./lyric_position.js');
+const {normalizePosition,resolvePosition,snapLyricPosition,fitCaptionY,TOP_BLEED,BOTTOM_BLEED}=require('./lyric_position.js');
 function sanitizeLyricShape(rects,width,height){
  const out=[];if(Array.isArray(rects))for(const r of rects.slice(0,64)){
   if(!r||![r.x,r.y,r.width,r.height].every(Number.isFinite)||r.width<=0||r.height<=0)continue;
@@ -75,6 +75,10 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
     frame:false,title:'',titleBarStyle:'hidden',autoHideMenuBar:true,transparent:true,hasShadow:false,thickFrame:false,roundedCorners:false,alwaysOnTop:pinned,focusable:false,skipTaskbar:true,resizable:false,maximizable:false,minimizable:false,fullscreenable:false, // Prevent Windows DWM from creating phantom chrome on transparent frameless overlays.
     
     backgroundColor:'#00000000',show:false,webPreferences:{preload:path.join(baseDir,'floating-preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});
+  // Windows can round the constructor's left and right edges separately
+  // at 150% on a negative monitor. Size once from the requested DIPs.
+  if(location&&typeof owner.setBounds==='function'&&owner.getBounds?.().width!==width)
+   owner.setBounds({...location,width,height:currentHeight},false);
   for(const event of displayEvents)screen?.on?.(event,onDisplayChange);
   // Chromium's ready-to-show is inconsistent for fully transparent windows.
   // Wait for the actual page to load and for real lyric text before showing.
@@ -184,8 +188,11 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
   const work=screen?.getDisplayMatching?.(b)?.workArea;
   const maxH=work?Math.max(56,work.height-24):560;
   const next=Math.min(h,maxH);
-  const y=work&&!dragStart?Math.min(Math.max(b.y,work.y),work.y+work.height-next):b.y;
-  currentHeight=next;floating.setBounds({...b,y,width:currentWidth,height:currentHeight});floating.setBackgroundColor?.('#00000000');return true;
+  const y=work&&!dragStart?fitCaptionY(b.y,work,next):b.y;
+  currentHeight=next;
+  if(y===b.y&&typeof floating.setSize==='function')floating.setSize(currentWidth,currentHeight,false);
+  else floating.setBounds({...b,y,width:currentWidth,height:currentHeight});
+  floating.setBackgroundColor?.('#00000000');return true;
  }
  function setLyricShape(rects){
   if(!exists()||process.platform!=='win32'||typeof floating.setShape!=='function')return false;
@@ -242,7 +249,10 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
     const a=drag.area,r=drag.frame,b=floating.getBounds();
     if(a){
      const x=Math.round(Math.max(a.x-r.x,Math.min(b.x,a.x+a.width-r.x-r.width)));
-     const y=Math.round(Math.max(a.y-r.y,Math.min(b.y,a.y+a.height-r.y-r.height)));
+     // Reserve space for the translated row even during a one-line interlude.
+     const top=a.y-Math.min(TOP_BLEED,r.y);
+     const bottom=a.y+a.height-Math.max(r.y+r.height,currentHeight-BOTTOM_BLEED);
+     const y=Math.round(Math.max(top,Math.min(b.y,bottom)));
      if(x!==b.x||y!==b.y)floating.setPosition(x,y,false);
     }
     rememberPosition();

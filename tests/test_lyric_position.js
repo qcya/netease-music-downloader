@@ -217,3 +217,32 @@ test('a throw to the display edge leaves the lyric text on the intended monitor'
  const p=c.ctrl.position();assert.ok(p.x+275>=-1440&&p.y+16+54<=900);
  assert.deepEqual(c.saved,p);c.ctrl.close();
 });
+
+test('switching tracks preserves an intentional negative overlay origin at the top of the scaled display',()=>{
+ const displays=[screens[0],{workArea:{x:-1707,y:0,width:1707,height:1019},scaleFactor:1.5}];
+ const s={...screen,getAllDisplays:()=>displays,getDisplayMatching:()=>displays[1],
+  getDisplayNearestPoint:()=>displays[1],cursor:{x:-829,y:196}};
+ const home={x:-1229,y:-14},saved=[];
+ const c=mockController({x:home.x,y:146},{screen:s,getSavedPosition:()=>saved.at(-1)||{x:home.x,y:146},
+  onBoundsChanged:p=>saved.push(p)});
+ c.ctrl.open();c.ctrl.update({line:'测试文字',translation:'第二行'});c.ctrl.resizeTo(142);
+ c.ctrl.dragBegin({x:120,y:26,width:560,height:72});s.cursor={x:-829,y:36};
+ c.ctrl.dragMove();c.ctrl.dragEnd();
+ assert.deepEqual(c.ctrl.position(),home);assert.deepEqual(saved,[home]);
+ for(const locked of [false,true]){
+  c.ctrl.lock(locked);
+  for(const h of [116,142,121,135,116,142]){
+   c.ctrl.update({title:'切换中',line:'不同长度'.repeat(h-115),translation:h===116?'':'下一行'});
+   c.ctrl.resizeTo(h);assert.deepEqual(c.ctrl.position(),home,'text height cannot change the drag origin');
+  }
+ }
+ c.ctrl.close();c.ctrl.open();c.ctrl.update({line:'重新打开'});c.ctrl.resizeTo(142);
+ assert.deepEqual(c.ctrl.position(),home);assert.deepEqual(saved,[home]);c.ctrl.close();
+});
+test('an offscreen top margin is preserved only while the visible rows still fit',()=>{
+ const point={x:-1120,y:-14};
+ assert.deepEqual(resolvePosition(point,screen,800,142),point);
+ const clipped=resolvePosition({x:-1120,y:-100},screen,800,142);
+ assert.ok(clipped.y>=-24&&clipped.y<=0);
+ assert.deepEqual(resolvePosition({x:-1120,y:-300},screen,800,142),{x:560,y:80});
+});

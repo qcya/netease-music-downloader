@@ -13,10 +13,20 @@ function workAreas(screen){
     .filter(b=>b&&Number.isFinite(b.x)&&Number.isFinite(b.y)
       &&Number.isFinite(b.width)&&Number.isFinite(b.height)&&b.width>0&&b.height>0);
 }
+// The widget has 32 DIPs of transparent padding, plus 12 below it.
+// Leave eight DIPs around the glyphs. Snapping the words to the top may
+// intentionally put the native window above the monitor's work area.
+const TOP_BLEED=24,BOTTOM_BLEED=36;
+function fitCaptionY(y,area,height){
+ const last=area.y+Math.max(0,area.height-height);
+ if(y<area.y-TOP_BLEED)return area.y;
+ if(y>last+BOTTOM_BLEED)return last;
+ return y;
+}
 function fitInArea(point,area,width,height){
   return {
     x:Math.round(Math.max(area.x,Math.min(point.x,area.x+Math.max(0,area.width-width)))),
-    y:Math.round(Math.max(area.y,Math.min(point.y,area.y+Math.max(0,area.height-height))))
+    y:Math.round(fitCaptionY(point.y,area,height))
   };
 }
 function defaultPosition(area,width,height){
@@ -54,4 +64,4 @@ function snapLyricPosition(point,frame,display,previous={}){
   const [y,snapY]=snapAxis(point.y,yTargets,previous.y??null);
   return {point:{x,y},x:snapX,y:snapY};
 }
-module.exports={normalizePosition,resolvePosition,snapLyricPosition};
+module.exports={normalizePosition,resolvePosition,snapLyricPosition,fitCaptionY,TOP_BLEED,BOTTOM_BLEED};

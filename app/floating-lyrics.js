@@ -6,7 +6,27 @@ function paintWords(time){
  if(lastInfo.words?.length)window.MusicWords.paint($('lyric'),{text:lastInfo.line,words:lastInfo.words},time);
 }
 const wordClock=window.MusicWords.clock(paintWords);
-let measurePending=false,shapeRevision=0,lastShape='';
+let measurePending=false,shapeRevision=0,lastShape='',appliedHeight=0;
+// Align visible ink, not the font's (script-dependent) ascent/descent box.
+// Only measure on line/layout changes, never on the word-highlight clock.
+const metrics=document.createElement('canvas').getContext('2d');
+const baseline=document.createElement('i');
+baseline.style.cssText='display:inline-block;width:0;height:0;vertical-align:baseline';
+function centerInk(el){
+  el.style.lineHeight='';
+  const text=el.textContent;
+  if(!metrics||!/[\p{L}\p{N}]/u.test(text))return;
+  const style=getComputedStyle(el),size=parseFloat(style.fontSize);
+  metrics.font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
+  const m=metrics.measureText(text);
+  if(!(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent>0))return;
+  el.append(baseline);
+  const row=el.getBoundingClientRect();
+  const ink=baseline.getBoundingClientRect().top+(m.actualBoundingBoxDescent-m.actualBoundingBoxAscent)/2;
+  baseline.remove();
+  const dy=Math.max(-size*.15,Math.min(size*.15,row.top+row.height/2-ink));
+  el.style.lineHeight=(row.height+2*dy)+'px';
+}
 function fitLyricSize(size,measured,available){
   const base=Math.max(1,Number(size)||1);
   if(!Number.isFinite(measured)||!Number.isFinite(available)||measured<=0||available<=0||measured<=available)return base;
@@ -17,6 +37,7 @@ function fitLine(el,size){
   const base=Math.max(1,Number(size)||1);el.style.fontSize=base+'px';
   const range=document.createRange();range.selectNodeContents(el);
   el.style.fontSize=fitLyricSize(base,range.getBoundingClientRect().width,el.clientWidth)+'px';
+  centerInk(el);
 }
 function textShape(){
   const rects=[];
@@ -36,14 +57,22 @@ function measure(){
   measurePending=true;
   requestAnimationFrame(()=>{
     measurePending=false;
-    // scrollHeight is the full wrapped text height, not the current clipped viewport height.
+    // Track changes can replace both lines with a one-line status. Preserve
+    // the frame until a new visible layout actually needs a different size.
     const content=$('widget');
+    if(content.hidden)return;
     fitLine($('lyric'),prefs?.fontSize??30);fitLine($('translate'),prefs?.translationSize??18);
-    const height=Math.ceil(content.getBoundingClientRect().height+12);
+    const height=Math.max(88,Math.ceil(content.getBoundingClientRect().height+12));
     const revision=++shapeRevision,rects=textShape();
-    window.floatingBridge.resize(Math.max(88,height)).then(()=>{
+    const publishShape=()=>{
       if(revision!==shapeRevision)return;
       const key=JSON.stringify(rects);if(key!==lastShape){lastShape=key;window.floatingBridge.setShape(rects);}
+    };
+    if(appliedHeight===height){publishShape();return;}
+    appliedHeight=0;
+    window.floatingBridge.resize(height).then(()=>{
+      if(revision!==shapeRevision)return;
+      appliedHeight=height;publishShape();
     }).catch(()=>{});
   });
 }
@@ -60,6 +89,7 @@ function paint(){
     '--text-align':x.align||'center','--panel-opacity':String((x.opacity??100)/100)
   }))root.setProperty(key,val);
   $('widget').dataset.background=x.background||'none';
+  $('widget').dataset.bilingual=String(x.showOriginal!==false&&x.showTranslation!==false);
   const noLyrics=!(lastInfo.line||'').trim();
   const lyric=noLyrics&&x.autoHideEmpty!==true&&lastInfo.title!=='桌面歌词'?'♪ 暂无同步歌词':lastInfo.line||'';
   if(lastInfo.words?.length)window.MusicWords.paint($('lyric'),{text:lyric,words:lastInfo.words},lastInfo.time||0);else window.MusicWords.paint($('lyric'),{text:lyric.replace(/\s*\n\s*/g,' ')},0);
