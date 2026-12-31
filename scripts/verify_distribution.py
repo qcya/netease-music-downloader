@@ -12,8 +12,11 @@ with asar.open('rb') as stream:
         for part in name.split('/'):node=node['files'][part]
         return node
     names=[]
-    for pattern in package['build']['files']:
-        names.extend(p for p in ROOT.glob(pattern) if p.is_file())
+    patterns=package['build']['files']
+    excluded={p for pattern in patterns if pattern.startswith('!') for p in ROOT.glob(pattern[1:])}
+    for pattern in patterns:
+        if not pattern.startswith('!'):
+            names.extend(p for p in ROOT.glob(pattern) if p.is_file() and p not in excluded)
     checked=0
     for source in names:
         name=source.relative_to(ROOT).as_posix()
@@ -23,12 +26,16 @@ with asar.open('rb') as stream:
         else:stream.seek(start+int(entry['offset']));content=stream.read(entry['size'])
         assert content==source.read_bytes(),f'Shipped source differs: {name}'
         checked+=1
-    assert 'fullscreen-kinetic.js' not in item('app')['files']
+    assert 'ui-fonts' not in header['files']
+    assert 'starry.ttf' not in item('assets')['files']
+    assert 'YuppySC.otf' not in json.dumps(header)
+    assert not any(name.startswith(('fullscreen','karaoke-lyrics')) for name in item('app')['files'])
     assert 'charm.html' not in item('app')['files']
     assert 'vendor' not in item('app')['files']
     assert 'immersive-background-1080p.mp4' not in item('assets')['files']
 with zipfile.ZipFile(archive) as z:
     names=z.namelist()
+    assert not any('ui-fonts/' in name or name.lower().endswith('yuppysc.otf') for name in names)
     assert '使用说明.txt' not in names
     for folder in ['下载','缓存','data','playlists']:
         assert not any(n.startswith(folder+'/') and not n.endswith('/') for n in names),folder

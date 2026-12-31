@@ -29,8 +29,8 @@ test('guest keeps cloud login invitation; stale account playlists cannot replace
 });
 test('online add presents only own writable playlists and writes only after explicit selection',async()=>{
  const ui=setup((op)=>op==='userPlaylists'?{playlist:[list('own','7'),list('subscribed','8')]}:op==='search'?{result:{songs:[{id:42,name:'测试',ar:[],al:{}}]}}:{});await flush();ui.change({loggedIn:true,userId:'7'});await flush();await ui.views.search('测试');
- const row=ui.sheet.querySelector('.track-row');assert.ok(row);const add=row.children.find(n=>n.title==='加入网易云歌单');await add.click();await flush();const picker=ui.body.querySelector('.mu-cloud-picker');assert.ok(picker);const choices=picker.querySelectorAll('.mu-cloud-choice');assert.equal(choices.length,1);assert.equal(choices[0].children[1].textContent,'歌单own');assert.equal(ui.calls.filter(([op])=>op==='playlistTracks').length,0);
- await choices[0].click();assert.deepEqual(JSON.parse(JSON.stringify(ui.calls.filter(([op])=>op==='playlistTracks'))),[['playlistTracks',{id:'own',ids:['42'],remove:false}]]);assert.ok(row.children.some(n=>n.textContent==='下载'));
+ const row=ui.sheet.querySelector('.track-row');assert.ok(row);const add=row.children.find(n=>n.title==='加入网易云歌单');await add.click();await flush();const picker=ui.body.querySelector('.mu-cloud-picker');assert.ok(picker);const choices=picker.querySelectorAll('.mu-cloud-choice');assert.equal(choices.length,2);assert.equal(choices[0].children[1].textContent,'我喜欢的音乐');assert.equal(choices[1].children[1].textContent,'歌单own');assert.equal(ui.calls.filter(([op])=>op==='playlistTracks').length,0);
+ await choices[1].click();assert.deepEqual(JSON.parse(JSON.stringify(ui.calls.filter(([op])=>op==='playlistTracks'))),[['playlistTracks',{id:'own',ids:['42'],remove:false}]]);assert.ok(row.children.some(n=>n.textContent==='下载'));
 });
 test('changing account revokes an already open cloud picker',async()=>{
  const ui=setup(op=>op==='userPlaylists'?{playlist:[list('own','7')]}:op==='search'?{result:{songs:[{id:42,name:'测试'}]}}:{});await flush();ui.change({loggedIn:true,userId:'7'});await flush();await ui.views.search('测试');await ui.sheet.querySelector('.track-row').children.find(n=>n.title==='加入网易云歌单').click();const oldChoice=ui.body.querySelector('.mu-cloud-choice');ui.change({loggedIn:false});await oldChoice.click();assert.equal(ui.calls.filter(([op])=>op==='playlistTracks').length,0);
@@ -77,6 +77,20 @@ test('liked playlist uses authenticated account IDs even when anonymous playlist
  const row=ui.cloud.querySelector('.mu-cloud-row');
  assert.ok(row.querySelector('.mu-cloud-create'));
  await row.children[0].click();
+ assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:42');
+ assert.ok(ui.calls.some(([op,args])=>op==='likes'&&args.uid==='7'));
+ assert.ok(!ui.calls.some(([op])=>op==='playlist'));
+});
+test('unavailable likes fall back only to the authenticated owned special playlist',async()=>{
+ const ui=setup((op,args)=>{
+  if(op==='userPlaylists')return {playlist:[{...list('10','7'),specialType:5}]};
+  if(op==='likes')throw Error('暂不可用');
+  if(op==='playlist')return {playlist:{trackIds:[{id:42}],trackCount:1}};
+  if(op==='songDetail')return {songs:[{id:42,name:'已收藏歌曲'}]};
+  throw Error(op);
+ });
+ await flush();ui.change({loggedIn:true,userId:'7'});await flush();
+ await ui.cloud.querySelector('.mu-cloud-row').children[0].click();
  assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:42');
  assert.ok(ui.calls.some(([op,args])=>op==='playlist'&&args.authenticated&&args.id==='10'));
 });

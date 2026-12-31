@@ -1,2 +1,21 @@
-.timed-word{position:relative;display:inline-block;white-space:pre;color:inherit;text-shadow:inherit}.timed-word.is-singing{text-shadow:0 0 16px currentColor,0 0 30px #fff5}
-.translation-unit{display:inline-block;white-space:pre;text-shadow:inherit}.translation-unit.is-singing{text-shadow:0 0 10px currentColor}
+/* Keep glyph positions fixed. Brightness and glow change only at a vocal cue. */
+.caption {
+ --caption-edge:0 0 1.5px #0b1022,0 calc(var(--lyric-shadow-scale)*.5px) 2px #080e23e0,0 0 calc(var(--lyric-shadow-scale)*2px) #04091d94;
+}
+.caption.lyric {
+ text-shadow:var(--caption-edge),0 0 var(--lyric-glow-radius) #fce5f787;
+}
+.caption .timed-word {
+ display:inline;white-space:pre;opacity:.72;
+ color:color-mix(in srgb,var(--lyric-primary-color) 79%,#464e67);
+ text-shadow:var(--caption-edge),0 0 calc(var(--lyric-glow-radius)*.28) #11152ccc;
+}
+.caption .timed-word.is-singing {
+ opacity:1;color:color-mix(in srgb,var(--lyric-primary-color) 85%,white);
+ text-shadow:var(--caption-edge),0 0 2px #19142aab,0 0 calc(var(--lyric-glow-radius)*.45) currentColor,
+             0 0 var(--lyric-glow-radius) #ffe4f5ba;
+}
+.caption.translate {
+ opacity:.91;
+ text-shadow:var(--caption-edge),0 0 calc(var(--lyric-glow-radius)*.6) #fce5f764;
+}

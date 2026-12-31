@@ -26,9 +26,15 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
  }
  function setMainFocused(_value){reconcileVisibility()}
  function status(){return {open:exists(),visible:exists()&&!!floating.isVisible?.(),loaded,locked,position:position()};}
- function fail(reason){
-  const main=getMainWindow();if(exists())floating.close();
-  if(main&&!main.isDestroyed())main.webContents.send('lyrics:status',{open:false,error:String(reason).slice(0,240)});
+ // A cancelled load can reject after the next window has already opened.
+ // Retire the owner before starting the native close, never the replacement.
+ function retire(owner,error){
+  if(!owner||owner!==floating)return false;
+  floating=null;loaded=false;dragStart=null;lastText=null;
+  lyricShape=pendingShape=dragShape=null;
+  const main=getMainWindow();
+  if(main&&!main.isDestroyed())main.webContents.send('lyrics:status',error?{open:false,error}:{open:false});
+  return true;
  }
  function open(){
   if(exists()){reconcileVisibility();return {open:true};}
@@ -37,7 +43,7 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
   currentWidth=width;
   const saved=getSavedPosition?.();
   const location=resolvePosition(saved,screen,width,currentHeight);
-  floating=new BrowserWindow({...(location||{}),width,height:currentHeight,minWidth:420,maxWidth:1400,minHeight:56,maxHeight:560,
+  const owner=floating=new BrowserWindow({...(location||{}),width,height:currentHeight,minWidth:420,maxWidth:1400,minHeight:56,maxHeight:560,
     frame:false,title:'',titleBarStyle:'hidden',autoHideMenuBar:true,transparent:true,hasShadow:false,thickFrame:false,roundedCorners:false,alwaysOnTop:s.alwaysOnTop!==false,skipTaskbar:true,resizable:false,maximizable:false,minimizable:false,fullscreenable:false, // Prevent Windows DWM from creating phantom chrome on transparent frameless overlays.
     
     backgroundColor:'#00000000',show:false,webPreferences:{preload:path.join(baseDir,'floating-preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});
@@ -46,23 +52,34 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
   // The player may have already resolved lyrics before the overlay opens.
   // Retain the most recent payload so the first visible frame is current.
   loaded=false;
-  floating.webContents.once('did-finish-load',()=>{
-    if(!exists())return;
+  const current=()=>floating===owner&&!owner.isDestroyed();
+  const failed=reason=>{
+   if(!current())return;
+   try{onCloseRequest?.();}catch{}
+   if(retire(owner,reason))owner.close();
+  };
+  owner.on('closed',()=>retire(owner));
+  owner.webContents.once('did-finish-load',()=>{
+    if(!current())return;
     loaded=true;
-    floating.webContents.send('lyrics:settings',safeSettings());
+    owner.webContents.send('lyrics:settings',safeSettings());
     lock(!!safeSettings().mouseThrough);
-    if(lastText)floating.webContents.send('lyrics:text',lastText);
+    if(lastText)owner.webContents.send('lyrics:text',lastText);
     reconcileVisibility();
   });
-  floating.setMenuBarVisibility?.(false);
-  floating.webContents.on('did-fail-load',(_event,code,description)=>{if(code!==-3)fail('歌词页面加载失败：'+description);});
-  floating.webContents.on('render-process-gone',(_event,details)=>fail('歌词页面进程退出：'+details.reason));
-  const loading=floating.loadFile(path.join(baseDir,'app','floating-lyrics.html'));
-  loading?.catch?.(e=>fail(e.message));
-  floating.setBackgroundColor?.('#00000000');
-  floating.on('closed',()=>{dragStart=null;floating=null;loaded=false;lastText=null;lyricShape=pendingShape=dragShape=null;const main=getMainWindow();if(main&&!main.isDestroyed())main.webContents.send('lyrics:status',{open:false})});
-  floating.webContents.setWindowOpenHandler(()=>({action:'deny'}));
-  floating.webContents.on('will-navigate',e=>e.preventDefault());
+  owner.setMenuBarVisibility?.(false);
+  const failure='桌面歌词加载失败，请重新打开歌词。';
+  owner.webContents.on('did-fail-load',(_event,code,_description,_url,mainFrame)=>{
+   if(mainFrame!==false&&code!==-3)failed(failure);
+  });
+  owner.webContents.on('render-process-gone',()=>failed('桌面歌词已意外关闭，请重新打开歌词。'));
+  owner.setBackgroundColor?.('#00000000');
+  owner.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  owner.webContents.on('will-navigate',e=>e.preventDefault());
+  try{
+   const loading=owner.loadFile(path.join(baseDir,'app','floating-lyrics.html'));
+   loading?.catch?.(()=>failed(failure));
+  }catch{failed(failure);throw Error(failure);}
   return {open:true};
  }
  function position(){
@@ -76,7 +93,11 @@ function createFloatingLyricsController({BrowserWindow,Menu,baseDir,getMainWindo
    return point;
  }
  function close(){
-   if(exists()){dragEnd();floating.close()}
+   if(exists()){
+    const owner=floating;
+    dragEnd();
+    if(retire(owner))owner.close();
+   }
    return {open:false};
  }
  function resetPosition(){

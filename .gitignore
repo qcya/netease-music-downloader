@@ -77,3 +77,5 @@ assets/immersive-background.mp4
 /播放器数据/
 /data/
 /playlists/
+# Optional local UI font. Never redistribute user-provided font files.
+/ui-fonts/

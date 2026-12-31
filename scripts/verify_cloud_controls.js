@@ -13,6 +13,17 @@ const shortcuts={};globalShortcut.register=(key,fn)=>{shortcuts[key]=fn;return t
 let cursor={x:400,y:300};app.once('ready',()=>{screen.getCursorScreenPoint=()=>({...cursor});});
 net.fetch=async()=>{throw Error('Fixture forbids external networking');};
 function mock(module,exports){const key=require.resolve(module);require.cache[key]={id:key,filename:key,loaded:true,exports};}
+// Keep the real IPC, queue, retry logic and task history; never start a remote download.
+const queueModule=require('../download_queue'),makeQueue=queueModule.createDownloadQueue,downloaded=[];
+queueModule.createDownloadQueue=options=>{
+ const queue=makeQueue(options),enqueue=queue.enqueue;
+ queue.enqueue=(key,meta)=>enqueue(key,meta,async()=>{
+  downloaded.push({key,meta});
+  if(meta.quality==='mp3'&&downloaded.filter(x=>x.meta.quality==='mp3').length===1)return {ok:false,error:'受控失败'};
+  return {ok:true,format:meta.quality==='mp3'?'mp3':'flac'};
+ });
+ return queue;
+};
 let profile=null,accountChange,holdUserOne=false,releaseUserOne=null;
 const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aE0AAAAASUVORK5CYII=';
 const status=()=>profile?{loggedIn:true,state:'valid',userId:profile.id,nickname:profile.name,avatarUrl:png}:{loggedIn:false,state:'signed-out'};
@@ -24,14 +35,14 @@ const publicPlaylist={id:99,name:'参考公共歌单',coverImgUrl:png,trackCount
 const calls=[];
 const liked={1:new Set([String(song.id)]),2:new Set()},collections={1:new Set(['99']),2:new Set()},owned={1:true,2:true};let failDelete=false,failLike=false,holdLike=false,releaseLike;
 const ownedPlaylist=user=>({id:user+'01',name:'自建歌单'+user,creator:{userId:user},coverImgUrl:png});
-const likesPlaylist=user=>({id:user+'02',name:'我喜欢的音乐',specialType:5,creator:{userId:user},coverImgUrl:png});
+const likesPlaylist=user=>({id:user+'02',name:'我喜欢的音乐',specialType:5,creator:{userId:user},coverImgUrl:''});
 mock('../netease_service',{createNeteaseService:()=>({async request(op,args={}){
  const user=profile?.id;calls.push({op,args,user});if(['likes','like','subscribe','deletePlaylist','userPlaylists','fm','profile'].includes(op)&&!user)throw Error('Guest');
  if(['popular','personalized'].includes(op))return {code:200,playlists:[publicPlaylist],result:[publicPlaylist]};
  if(op==='profile')return {profile:{userId:user}};
  if(op==='userPlaylists')return {playlist:[...(owned[user]?[ownedPlaylist(user)]:[]),likesPlaylist(user),...([...collections[user]].map(()=>publicPlaylist))]};
  if(op==='likes')return {ids:[...liked[user]]};
- if(op==='like'){assert.equal(String(args.playlistId),user+'02');if(holdLike)await new Promise(r=>releaseLike=r);if(failLike)throw Error('Fixture rejected like');args.like?liked[user].add(String(args.id)):liked[user].delete(String(args.id));return {code:200};}
+ if(op==='like'){assert.equal(args.playlistId,undefined);if(holdLike)await new Promise(r=>releaseLike=r);if(failLike)throw Error('Fixture rejected like');args.like?liked[user].add(String(args.id)):liked[user].delete(String(args.id));return {code:200};}
  if(op==='subscribe'){args.subscribe?collections[user].add(String(args.id)):collections[user].delete(String(args.id));return {code:200};}
  if(op==='deletePlaylist'){if(failDelete)throw Error('Fixture deletion denied');assert.equal(String(args.id),user+'01');owned[user]=false;return {code:200};}
  if(op==='playlist'){if(String(args.id)===user+'02'){assert.equal(args.authenticated,true);const trackIds=[...liked[user]].map(id=>({id}));return {playlist:{...likesPlaylist(user),trackIds,trackCount:trackIds.length}};}const info=String(args.id)==='99'?publicPlaylist:ownedPlaylist(user);return {playlist:{...info,trackIds:[{id:song.id}],trackCount:1,tracks:[song],subscribed:collections[user]?.has(String(args.id))}};}
@@ -72,15 +83,74 @@ process.on('uncaughtException',e=>{console.error(e.stack);app.exit(1);});
   const a=add.getBoundingClientRect(),f=fav.getBoundingClientRect(),viewport=list.getBoundingClientRect();
   return {sameRow:add.parentElement===fav.parentElement,addLeft:a.left,favRight:f.right,addRight:a.right,viewportRight:viewport.right,scrollWidth:list.scrollWidth,clientWidth:list.clientWidth,overflowX:getComputedStyle(list).overflowX};
  })()`);
+ assert.equal(await ui("document.querySelector('.mu-cloud-row img').src===document.getElementById('account-avatar').src"),true,'favorites must show the current account avatar');
  assert.equal(sidebar.sameRow,true);assert.ok(sidebar.addLeft>=sidebar.favRight&&sidebar.addRight<=sidebar.viewportRight);
  assert.equal(sidebar.overflowX,'hidden');assert.equal(sidebar.scrollWidth,sidebar.clientWidth);
  await ui("document.querySelector('.netease-card').click()");await wait(()=>ui("document.querySelector('.mu-like-button')?.getAttribute('aria-pressed')==='true'"),'existing liked state not loaded');assert.equal(await ui("document.querySelectorAll('[aria-label=下一首播放]').length"),0);assert.equal(await ui('typeof window.NeteaseDesktopHost.next'),'undefined');
+ const prefs=await ui("musicBridge.getSettings()");
+ const openQuality=async()=>{
+  await ui("document.querySelector('.mu-download-action').click()");
+  await wait(()=>ui("!!document.querySelector('.mu-download-quality[open]')"),'download with no quality picker');
+ };
+ await openQuality();
+ assert.equal(downloaded.length,0);
+ assert.equal(await ui("document.querySelector('.mu-download-quality [data-default]').dataset.quality"),prefs.quality);
+ await ui("document.querySelector('.mu-download-quality [data-cancel]').click()");
+ await wait(()=>ui("!document.querySelector('.mu-download-action').disabled"),'cancel quality picker');
+ assert.equal(downloaded.length,0);
+ for(const quality of ['lossless','mp3','best']){
+  await openQuality();
+  if(process.env.SHOT_PATH&&quality==='lossless'){
+   await sleep(220);fs.mkdirSync(process.env.SHOT_PATH,{recursive:true});
+   fs.writeFileSync(path.join(process.env.SHOT_PATH,'download.png'),(await panel.webContents.capturePage()).toPNG());
+  }
+  await ui("document.querySelector('.mu-download-quality [data-quality="+quality+"]').click()");
+  await wait(()=>ui("!document.querySelector('.mu-download-action').disabled&&!document.querySelector('.mu-download-quality')"),'no download outcome');
+  assert.equal(downloaded.at(-1).key.split('\0')[1],quality);
+  assert.equal(downloaded.at(-1).meta.quality,quality);
+  assert.equal(await ui("musicBridge.getSettings().then(x=>x.quality)"),prefs.quality);
+  assert.equal(await ui("musicBridge.getSettings().then(x=>x.playbackQuality)"),prefs.playbackQuality);
+ }
+ const failed=await ui("musicBridge.downloadHistory().then(rows=>rows.find(x=>x.status==='failed'))");
+ assert.equal(failed.quality,'mp3');await ui("musicBridge.retryDownload('"+failed.id+"','"+failed.quality+"')");
+ assert.equal(downloaded.at(-1).meta.quality,'mp3');
+ await assert.rejects(ui("musicBridge.download(['90000001'],[],'preview')"));
+ assert.equal(downloaded.length,4);
+ const enabled=()=>ui("musicBridge.getSettings().then(s=>s.desktopLyricsEnabled)");
+ assert.equal(await enabled(),false);
+ await ui("for(let i=0;i<6;i++)document.querySelector('.mu-footer-lyrics').click()");
+ await sleep(520);assert.equal(await enabled(),false,'even number of rapid toggles must stay off');
+ assert.equal(BrowserWindow.getAllWindows().filter(w=>w.webContents.getURL().endsWith('/floating-lyrics.html')).length,0);
+ await ui("for(let i=0;i<5;i++)document.querySelector('.mu-footer-lyrics').click()");
+ await wait(async()=>await enabled()&&BrowserWindow.getAllWindows().some(w=>w.webContents.getURL().endsWith('/floating-lyrics.html')),'rapid reopen did not finish');
+ await ui("document.querySelector('.mu-footer-lyrics').click()");
+ await wait(async()=>!await enabled()&&!BrowserWindow.getAllWindows().some(w=>w.webContents.getURL().endsWith('/floating-lyrics.html')),'could not close desktop lyrics');
+ const windowsBefore=BrowserWindow.getAllWindows().length;
+ await ui("document.querySelector('#cover').click();document.querySelector('.track-copy').click()");
+ await sleep(200);
+ assert.equal(BrowserWindow.getAllWindows().length,windowsBefore,'cover unexpectedly opened another player');
+ assert.equal(await ui("document.querySelector('#cover').closest('button,[role=button]')===null"),true);
+ assert.equal(await ui("typeof musicBridge.openFullscreen"),'undefined');
+ assert.equal(await ui("document.querySelector('#choose-background,#open-fullscreen')"),null);
+
  holdLike=true;await ui("document.querySelector('.mu-like-button').click();document.querySelector('.mu-like-button').click()");await wait(()=>typeof releaseLike==='function','write not started');assert.equal(calls.filter(c=>c.op==='like').length,1);holdLike=false;releaseLike();await wait(()=>ui("document.querySelector('.mu-like-button').getAttribute('aria-pressed')==='false'&&!document.querySelector('.mu-like-button').disabled"),'unlike failed');
  failLike=true;await ui("document.querySelector('.mu-like-button').click()");await wait(()=>ui("!document.querySelector('.mu-like-button').disabled"),'failed like stuck');assert.equal(await ui("document.querySelector('.mu-like-button').getAttribute('aria-pressed')"),'false');failLike=false;await ui("document.querySelector('.mu-like-button').click()");await wait(()=>ui("document.querySelector('.mu-like-button').getAttribute('aria-pressed')==='true'"),'relike failed');assert.equal(await ui("getComputedStyle(document.querySelector('.mu-like-button svg')).fill"),'rgb(245, 169, 200)');
+ const beforeFocus=calls.filter(x=>x.op==='like').length;
+ liked[1].clear();await ui("window.dispatchEvent(new Event('focus'))");
+ await wait(()=>ui("document.querySelector('.mu-like-button')?.getAttribute('aria-pressed')==='false'"),'remote unlike should sync on focus');
+ assert.equal(calls.filter(x=>x.op==='like').length,beforeFocus,'a sync must not write back to the cloud');
+ await ui("document.querySelector('.mu-add-song').click()");
+ await wait(()=>ui("!!document.querySelector('.mu-cloud-choice[data-favorite]')"),'missing favorite from add menu');
+ await ui("document.querySelector('.mu-cloud-choice[data-favorite]').click()");
+ await wait(()=>ui("document.querySelector('.mu-like-button')?.getAttribute('aria-pressed')==='true'&&!document.querySelector('.mu-cloud-picker')"),'favorite via add menu');
+ assert.ok(liked[1].has(String(song.id)));assert.equal(calls.filter(x=>x.op==='like').length,beforeFocus+1);
  const snapshot=await ui("musicBridge.likedSnapshot('1')");
  assert.deepEqual(snapshot,[String(song.id)],'confirmed favorites were not persisted');
  liked[1].clear();assert.equal(await ui("(()=>{const row=[...document.querySelectorAll('[data-cloud-id]')].find(b=>b.dataset.cloudId==='102');if(!row)return false;row.click();return true;})()"),true,'favorite sidebar row missing');
  await wait(()=>ui("!!document.querySelector('.mu-likes-recovery')&&!!document.querySelector('.track-row')"),'an empty cloud response erased the saved favorite');
+ assert.equal(await ui("document.querySelector('.mu-playlist-meta').textContent"),'0 首歌曲','local recovery must not inflate the cloud count');
+ assert.equal(await ui("document.querySelector('.mu-favorites-hero img').src===document.getElementById('account-avatar').src"),true);
+ assert.ok(await ui("document.querySelector('details.mu-previous-likes')?.contains(document.querySelector('.track-row'))"),'separate recovery list required');
  liked[1].add(String(song.id));
  await ui("document.querySelector('[data-cloud-id=\"102\"]').click()");
  await wait(()=>ui("document.querySelector('.mu-like-button')?.getAttribute('aria-pressed')==='true'"),'recovered cloud favorite did not refresh');
@@ -99,4 +169,4 @@ process.on('uncaughtException',e=>{console.error(e.stack);app.exit(1);});
  panel.setBounds({...panel.getBounds(),width:760});await sleep(100);const compact=[];for(let i=0;i<5;i++){compact.push(await ui("(()=>{const b=document.querySelector('.mu-mode-icon svg').getBoundingClientRect();return [b.width,b.height]})()"));await ui("document.getElementById('mode').click()");}assert.equal(new Set(compact.map(x=>x.join('x'))).size,1);panel.setBounds({...panel.getBounds(),width:1670});await sleep(80);
  const glow=await ui("[...document.querySelectorAll('.mu-app-name,.mu-nav-heading,.mu-playlist-heading h2,.row-info strong,.row-info small,#account-entry-label,#elapsed')].map(n=>({text:n.textContent,shadow:getComputedStyle(n).textShadow}))");assert.ok(glow.every(s=>s.shadow!=='none'),JSON.stringify(glow.filter(s=>s.shadow==='none')));
  await ui("document.body.style.setProperty('background','#5b6268','important')");const screenshot=path.join(directory,'player-302-ui.png');fs.writeFileSync(screenshot,(await panel.webContents.capturePage()).toPNG());
- const result={ok:true,checks:['create affordance shares liked-playlist row and sidebar cannot overflow horizontally','existing likes loaded; unlike/relike; failure rollback; one mutation for rapid clicks','subscribed playlist can be removed and readded from hero and sidebar','owned deletion confirms/cancels, protected liked playlist stays','old account mutation cannot repaint new account','no play-next UI or insertion API','five same-size SVG mode symbols, simple sidebar icons, larger corner'],calls:calls.filter(c=>['like','subscribe','deletePlaylist'].includes(c.op)),modes,compact,glow,screenshot,menuStyle,menuPreview,volumePreview};fs.writeFileSync(path.join(directory,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));app.quit();})().catch(e=>{console.error(e.stack);app.exit(1);});
+ const result={ok:true,checks:['authenticated favorites, avatar, focus refresh and independent historical list','opt-in download qualities and retry with playback preferences preserved','rapid desktop lyric toggle and inert player cover','create affordance shares liked-playlist row and sidebar cannot overflow horizontally','existing likes loaded; unlike/relike; failure rollback; one mutation for rapid clicks','subscribed playlist can be removed and readded from hero and sidebar','owned deletion confirms/cancels, protected liked playlist stays','old account mutation cannot repaint new account','no play-next UI or insertion API','five same-size SVG mode symbols, simple sidebar icons, larger corner'],calls:calls.filter(c=>['like','subscribe','deletePlaylist'].includes(c.op)),modes,compact,glow,screenshot,menuStyle,menuPreview,volumePreview};fs.writeFileSync(path.join(directory,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));app.quit();})().catch(e=>{console.error(e.stack);app.exit(1);});

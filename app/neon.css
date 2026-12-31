@@ -1,5 +1,5 @@
 /* Flat light blue, white surfaces and pink accents. Only song titles shimmer. */
-:root{--cyan:#419ccf;--pink:#ce609d;--muted:#64839b;--line:#b8d7ea;color:#294968;color-scheme:light;font-family:'Segoe UI','Microsoft YaHei UI',sans-serif}
+:root{--cyan:#419ccf;--pink:#ce609d;--muted:#64839b;--line:#b8d7ea;color:#294968;color-scheme:light;font-family:var(--player-type)}
 html,body{background:#e5f3ff;user-select:none;-webkit-user-select:none}input,textarea,[contenteditable=true]{user-select:text;-webkit-user-select:text}img{-webkit-user-drag:none}
 .panel{background:#e5f3ff;border:0;border-radius:0;box-shadow:none}.panel:before,.panel:after{display:none}
 header{padding:0 18px;height:54px;border-bottom:1px solid #c7dfef;background:#e5f3ff}.wordmark{gap:8px}.brand-icon{width:29px;height:29px;border-radius:7px;object-fit:cover;pointer-events:none}.wordmark b{font-size:14px;font-weight:600;letter-spacing:1px;color:#345875}

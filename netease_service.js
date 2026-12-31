@@ -27,9 +27,10 @@ const ops={
  cloud:a=>['/weapi/v1/cloud/get',page(a)],
  fm:()=>['/weapi/v1/radio/get',{}],
  likes:a=>['/weapi/song/like/get',{uid:id(a.uid)}],
- like:a=>a.playlistId
-  ? ['/weapi/playlist/manipulate/tracks',{op:a.like===false?'del':'add',pid:id(a.playlistId),trackIds:JSON.stringify([id(a.id)]),imme:true}]
-  : ['/weapi/radio/like',{trackId:id(a.id),like:a.like!==false,alg:'itembased',time:25}],
+ like:a=>{
+  if(typeof a.like!=='boolean')throw Error('喜欢状态无效');
+  return ['/weapi/radio/like',{trackId:id(a.id),like:a.like,alg:'itembased',time:25}];
+ },
  subscribe:a=>['/weapi/playlist/'+(a.subscribe===false?'unsubscribe':'subscribe'),{id:id(a.id)}],
  // Same authenticated WEAPI contract as the installed API's playlist_delete.
  createPlaylist:a=>['/weapi/playlist/create',{name:playlistName(a.name),privacy:0,type:'NORMAL'}],
@@ -61,7 +62,7 @@ const original={
  dailyPlaylists:()=>['recommendResource',[]],dailySongs:()=>['recommendSongs',[]],
  userPlaylists:a=>['userPlaylist',[Number(a.uid),page(a).limit,page(a).offset]],profile:()=>['loginStatus',[]],
  album:a=>['album',[Number(a.id)]],recent:a=>['recentSongs',[page(a).limit]],cloud:a=>['userCloudSongs',[page(a).limit,page(a).offset]],
- fm:()=>['personalFm',[]],likes:a=>['likeList',[Number(a.uid)]],like:a=>a.playlistId?['playlistTracks',[a.like===false?'del':'add',Number(id(a.playlistId)),id(a.id)]]:['like',[Number(a.id),a.like!==false]],
+ fm:()=>['personalFm',[]],likes:a=>['likeList',[Number(a.uid)]],like:a=>['like',[Number(id(a.id)),a.like]],
  subscribe:a=>['subscribe',[Number(a.id),a.subscribe!==false]],
  playlistTracks:a=>['playlistTracks',[a.remove?'del':'add',Number(a.id),(a.ids||[]).map(id).join(',')]],
  podcastCategories:()=>['djCategoryList',[]],podcasts:a=>['djHot',[page(a).limit,page(a).offset]],

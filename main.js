@@ -526,13 +526,19 @@ async function runCli(cmd, args = [], opts = {}) {
   }
 }
 
+function downloadQuality(requested,fallback){
+  if(requested===undefined)return fallback;
+  if(!['best','mp3','lossless'].includes(requested))throw Error('无效的下载音质');
+  return requested;
+}
+
 /** One Python process per track, up to three processes active globally.
  * All file downloads for a given destination/ID/quality are coalesced. */
 function downloadTrack(id, targetDir, quality, purpose='download',info={}) {
   const [sid] = songIds([id]);
   const directory=path.resolve(targetDir);
   const key=[directory,quality,sid].join('\0');
-  const meta={id:sid,purpose,name:typeof info.name==='string'?info.name.slice(0,300):'',artists:typeof info.artists==='string'?info.artists.slice(0,300):''};
+  const meta={id:sid,purpose,quality,name:typeof info.name==='string'?info.name.slice(0,300):'',artists:typeof info.artists==='string'?info.artists.slice(0,300):''};
   if(meta.name)meta.song={id:sid,name:meta.name,artists:meta.artists};
   return downloadQueue.enqueue(key,meta,async(signal,reportProgress)=>{
     if(muoniumApi&&!config().apiBases.length&&process.env.MUSIC_DOWNLOADER_TEST_DISABLE_ORIGINAL!=='1'){
@@ -655,7 +661,6 @@ const firstPositionPolicy=createFirstPositionPolicy({readState:()=>readJSON(path
 const floatingLyrics=createFloatingLyricsController({BrowserWindow,Menu,baseDir:__dirname,getMainWindow:()=>win,getSettings:()=>config().floatingLyrics,getSavedPosition:()=>config().floatingLyricsPosition,onBoundsChanged:persistFloatingLyricsPosition,onCloseRequest:()=>persistDesktopLyricsEnabled(false),onOpenSettings:()=>{topPanel.unfold();if(win&&!win.isDestroyed())win.webContents.send('lyrics:open-settings');},screen:require('electron').screen});
 const startupNotice=require('./startup_notice').createStartupNotice({BrowserWindow,screen,shell});
 const topPanel=createDesktopOverlay({BrowserWindow,screen,baseDir:__dirname,getWindow:()=>win,ensureWindow:()=>createWindow(),getTheme:()=>config().playerTheme,getSaved:()=>readJSON(path.join(app.getPath('userData'),'overlay-layout.json'),{}),save:prefs=>writeJSONAtomic(path.join(app.getPath('userData'),'overlay-layout.json'),prefs),onVisibility:visible=>{if(visible)startupNotice.close();updateIdlePower();}});
-const fullscreenPlayer=require('./fullscreen_player').createFullscreenPlayer({BrowserWindow,screen,baseDir:__dirname,getMainWindow:()=>win,suspendPanel:()=>topPanel.suspend(),onHidden:()=>{if(!config().desktopLyricsEnabled)lyricAlignment.cancel();},restorePanel:()=>topPanel.unfold()});
 const recentDiscovery=require('./recent_discovery').createRecentDiscovery({getFile:()=>portableStorage.cacheFile('recent-discovery.json'),getBases:()=>config().apiBases,fetchJSON:async(url,options)=>{const r=await net.fetch(url,options);if(!r.ok)throw Error('HTTP '+r.status);return r.json();}});
 const popularPlaylists=require('./popular_playlists').createPopularPlaylists({fetchJSON:async(url,options)=>{const r=await net.fetch(url,options);if(!r.ok)throw Error('HTTP '+r.status);return r.json();}});
 
@@ -706,7 +711,6 @@ function createWindow() {
     },
     onFailure:(reason,error)=>reportStartupFailure(reason,error),
     closeChildren:()=>{
-      fullscreenPlayer.close();
       floatingLyrics.close();
       topPanel.close();
     }
@@ -728,7 +732,6 @@ function reportStartupFailure(stage,error){
   try{createLogger(portableStorage.cache).error('startup_failure',stage+' '+details)}catch{}
   try{dialog.showErrorBox('青春沿岸の音乐播放器启动失败',stage+'。\\n'+details+'\\n\\n请将程序日志中的 application.log 提供给开发者。')}catch{}
   exiting=true;
-  try{fullscreenPlayer.close()}catch{}
   try{floatingLyrics.close()}catch{}
   try{topPanel.close()}catch{}
   stopBackendChildren();
@@ -740,7 +743,7 @@ const ownsInstance=app.requestSingleInstanceLock?.()!==false;
 if(!ownsInstance){
   app.quit();
 }else{
-function showPlayer(){if(!fullscreenPlayer.show())topPanel.unfold();}
+function showPlayer(){topPanel.unfold();}
 app.on('second-instance',(_event,argv)=>{if(!argv?.includes('--silent'))showPlayer();});
 app.whenReady().then(() => {
   portableStorage.persistEncryptionKeys();
@@ -782,7 +785,7 @@ app.whenReady().then(() => {
   }
   // No renderer, backdrop, login request, or Java process during silent startup.
   stopRightShift=require('./right_shift').startRightShift(
-    ()=>{if(!fullscreenPlayer.toggle())topPanel.toggle();},
+    ()=>{topPanel.toggle();},
     message=>logger.warn('right_shift_unavailable',message)
   );
   const startup=createStartupSettings({app});
@@ -797,24 +800,6 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('theme:get',()=>config().playerTheme);
   ipcMain.handle('theme:set',(event,value)=>{assertMainSender(event);const theme=require('./player_theme').normalizeTheme(value);writeJSONAtomic(configFile(),{...readJSON(configFile(),{}),playerTheme:theme});topPanel.setTheme(theme);win.webContents.send('theme:changed',theme);return theme;});
-  ipcMain.on('fullscreen:open',(event,state)=>{assertMainSender(event);fullscreenPlayer.open(state);});
-  ipcMain.on('fullscreen:update',(event,state)=>{assertMainSender(event);fullscreenPlayer.update(state);});
-  ipcMain.on('fullscreen:control',(event,message)=>fullscreenPlayer.control(event.sender,message));
-  ipcMain.handle('fullscreen:preferences',event=>{
-    if(!fullscreenPlayer.owns(event.sender))throw Error('仅全屏窗口可读取播放外观');
-    const file=config().playerBackgroundPath;
-    const exists=!!file&&BACKGROUND_EXTS.has(path.extname(file).toLowerCase())&&fs.existsSync(file)&&fs.statSync(file).isFile();
-    return {lyrics:config().floatingLyrics,background:exists?{kind:['.mp4','.webm'].includes(path.extname(file).toLowerCase())?'video':'image',url:pathToFileURL(file).href}:{kind:file?'missing':'black'}};
-  });
-  ipcMain.handle('background:choose',async event=>{
-    assertMainSender(event);const result=await dialog.showOpenDialog(win,{title:'选择全屏歌词背景',properties:['openFile'],filters:[{name:'图片或视频',extensions:['mp4','webm','png','jpg','jpeg','webp']}]});
-    if(result.canceled||!result.filePaths?.length)return null;
-    const file=path.resolve(result.filePaths[0]),ext=path.extname(file).toLowerCase(),stat=await fs.promises.stat(file);
-    if(!BACKGROUND_EXTS.has(ext)||!stat.isFile()||stat.size>2*1024*1024*1024)throw Error('背景格式不支持或文件超过 2 GB');
-    const store=path.join(app.getPath('userData'),'player-backgrounds');await fs.promises.mkdir(store,{recursive:true});
-    const installed=path.join(store,randomUUID()+ext);await fs.promises.copyFile(file,installed);writeConfig({...config(),playerBackgroundPath:installed});return {path:installed};
-  });
-  ipcMain.handle('background:clear',event=>{assertMainSender(event);writeConfig({...config(),playerBackgroundPath:''});return true;});
   ipcMain.on('window:action',(event,action)=>{assertMainSender(event);if(action==='quit')app.quit();else if(action==='close')topPanel.collapse();});
   const notifyLyricLock=locked=>{
     if(win&&!win.isDestroyed())win.webContents.send('lyrics:lock-status',{locked:!!locked});
@@ -928,20 +913,20 @@ app.whenReady().then(() => {
     return await runCli('search',['--query',query.trim(),'--limit',String(limit),'--page',String(page)]);
   });
   ipcMain.handle('music:song-info', async (_e, id) => { const [sid] = songIds([id]); return (await runCli('song',['--id',sid],{timeoutMs:25000})).song; });
-  ipcMain.handle('music:download', async (_e, ids, metadata=[]) => {
+  ipcMain.handle('music:download', async (_e, ids, metadata=[],requested) => {
     assertMainSender(_e);
     logger.info('download_batch',`count=${Array.isArray(ids)?ids.length:0}`);
     const valid = songIds(ids);
-    const s = config();
+    const s = config(),quality=downloadQuality(requested,s.quality);
     fs.mkdirSync(s.downloadDir, {recursive:true});
     // 任务之间隔离异常：某首失败不取消其余歌曲。
     const results=await Promise.all(valid.map(async id=>{
       try {
         // 下载前先检查可复用缓存，避免抢占下载并发槽位。
-        const copied=cachedToDownloads(id,s.downloadDir,s.quality);
+        const copied=cachedToDownloads(id,s.downloadDir,quality);
         if(copied) return copied;
         const info=Array.isArray(metadata)?metadata.slice(0,100).find(row=>row&&String(row.id)===id)||{}:{};
-        return await downloadTrack(id,s.downloadDir,s.quality,'download',info);
+        return await downloadTrack(id,s.downloadDir,quality,'download',info);
       } catch(e) {
         return {ok:false,song:{id},status:'error',error:String(e?.message||e)};
       }
@@ -951,10 +936,18 @@ app.whenReady().then(() => {
       failed_count:valid.length-success,results:results.map(row=>({...row,localName:row.ok&&typeof row.path==='string'?path.basename(row.path):null})),output_dir:s.downloadDir};
   });
   ipcMain.handle('download:history',event=>{assertMainSender(event);return namedDownloadHistory();});
-  ipcMain.handle('download:cancel',(_e,id)=>{if(!validId(id))throw new Error('无效歌曲 ID');return downloadQueue.cancelSong(id)});
-  ipcMain.handle('download:retry',async(_e,id)=>{
-    const [sid]=songIds([id]);const s=config();fs.mkdirSync(s.downloadDir,{recursive:true});
-    return downloadTrack(sid,s.downloadDir,s.quality,'download');
+  ipcMain.handle('download:cancel',(event,id,quality)=>{
+    assertMainSender(event);
+    if(!validId(id))throw new Error('无效歌曲 ID');
+    if(quality===undefined)return downloadQueue.cancelSong(id,'download');
+    return Number(downloadQueue.cancel([path.resolve(config().downloadDir),downloadQuality(quality),id].join('\0')));
+  });
+  ipcMain.handle('download:retry',async(event,id,requested)=>{
+    assertMainSender(event);
+    const [sid]=songIds([id]),s=config(),quality=downloadQuality(requested,s.quality);
+    fs.mkdirSync(s.downloadDir,{recursive:true});
+    const previous=downloadHistory.get([path.resolve(s.downloadDir),quality,sid].join('\0'));
+    return downloadTrack(sid,s.downloadDir,quality,'download',previous?.song||{});
   });
   ipcMain.handle('music:playlist', async (_e, id) => {
     if (typeof id !== 'string' || id.length > 300 || !id.trim()) throw new Error('歌单链接或 ID 无效');
@@ -975,7 +968,7 @@ app.whenReady().then(() => {
     if(event?.sender&&event.sender!==win.webContents)throw Error('仅主播放器可停止在线歌曲');
     lyricAlignment.cancel();playbackResolveVersion++;onlineMedia.stop();return true;
   });
-  ipcMain.handle('lyrics:align',(event,request)=>{assertMainSender(event);if(!fullscreenPlayer.isOpen()&&!config().desktopLyricsEnabled)throw Error('请先打开歌词');const source=request?.source;if(source?.localFile){const file=availableLocalTrack(source.localFile),stat=fs.statSync(file);request={...request,source:{localFile:source.localFile,size:stat.size,mtime:stat.mtimeMs}};}else{const [id]=songIds([source?.id]);if(onlineMedia.currentID()!==id)throw Error('歌曲已切换');request={...request,source:{id}};}return lyricAlignment.align(request);});
+  ipcMain.handle('lyrics:align',(event,request)=>{assertMainSender(event);if(!config().desktopLyricsEnabled)throw Error('请先打开歌词');const source=request?.source;if(source?.localFile){const file=availableLocalTrack(source.localFile),stat=fs.statSync(file);request={...request,source:{localFile:source.localFile,size:stat.size,mtime:stat.mtimeMs}};}else{const [id]=songIds([source?.id]);if(onlineMedia.currentID()!==id)throw Error('歌曲已切换');request={...request,source:{id}};}return lyricAlignment.align(request);});
   ipcMain.handle('lyrics:align-cancel',event=>{assertMainSender(event);lyricAlignment.cancel();return true;});
   ipcMain.handle('music:lyric-memory',async(event,id)=>{
     if(event?.sender&&event.sender!==win.webContents)throw Error('仅主播放器可读取在线歌词');
@@ -1102,7 +1095,6 @@ app.on('before-quit',()=>{
   lyricAlignment.cancel();
   clearTimeout(idleReleaseTimer);stopRightShift?.();
   exiting=true;
-  try{fullscreenPlayer.close()}catch{}
   try{floatingLyrics.close()}catch{}
   try{topPanel.close()}catch{}
   onlineMedia.close();

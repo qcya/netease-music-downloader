@@ -1,6 +1,6 @@
 {
   "name": "netease-music-desktop-electron",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "private": true,
   "description": "青春沿岸の音乐播放器：右 Shift 呼出、网易云与桌面歌词",
   "main": "main.js",
@@ -56,12 +56,13 @@
       "preload.js",
       "app/**/*",
       "assets/**/*",
+      "!assets/starry.ttf",
+      "!app/fullscreen*",
+      "!app/karaoke-lyrics*",
       "package.json",
       "playlist_reader.js",
       "recent_discovery.js",
       "music_providers.js",
-      "fullscreen_player.js",
-      "fullscreen-preload.js",
       "muonium_api_client.js",
       "netease_service.js",
       "original_account_api.js",
@@ -101,7 +102,8 @@
       },
       {
         "from": "backend/lyric-aligner",
-        "to": "backend/lyric-aligner"
+        "to": "backend/lyric-aligner",
+        "filter": ["**/*", "!**/__pycache__/**"]
       }
     ],
     "extraFiles": [

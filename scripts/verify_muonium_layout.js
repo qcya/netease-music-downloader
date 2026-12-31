@@ -14,14 +14,22 @@ process.argv.push('--show');const sleep=ms=>new Promise(r=>setTimeout(r,ms));asy
 (async()=>{
  require('../main');await app.whenReady();let panel;await wait(()=>{panel=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/panel.html'));return panel;},'player missing');const ui=js=>panel.webContents.executeJavaScript(js,true);
  try{await wait(()=>ui("document.querySelector('.mu-restored')&&document.querySelector('.home-view .netease-card')"),'home did not initialize');}catch(error){console.error(await ui("JSON.stringify({text:document.body.innerText,status:document.getElementById('status').textContent,host:!!window.NeteaseDesktopHost,views:!!window.NeteaseViews,home:!!window.NeteaseHome})"));throw error;}
- const grids=[];
+ const grids=[],startBounds=panel.getBounds();
+ const desktop=require('electron').screen.getDisplayMatching(startBounds).bounds;
  for(const [width,height,columns] of [[600,380,4],[760,758,5],[1020,668,6],[1280,780,7],[1670,912,9]]){
-  await ui("musicBridge.panelAction({type:'size',width:"+width+",height:"+height+"})");
+  // Hidden layout fixtures can exceed the CI monitor. The real preset handler
+  // correctly clamps such sizes, so measure those widths directly off screen.
+  if(width>desktop.width||height>desktop.height)panel.setBounds({...startBounds,width,height});
+  else await ui("musicBridge.panelAction({type:'size',width:"+width+",height:"+height+"})");
   await wait(()=>ui("Math.abs(innerWidth-"+width+")<=1&&Math.abs(innerHeight-"+height+")<=1"),'preset '+width);
   const grid=await ui("(()=>{const c=document.querySelector('.home-view .netease-card'),b=c.querySelector('img').getBoundingClientRect(),s=c.querySelector('strong');return {columns:getComputedStyle(c.parentNode).gridTemplateColumns.split(' ').length,size:b.width,lines:s.clientHeight/parseFloat(getComputedStyle(s).lineHeight),text:parseFloat(getComputedStyle(s).fontSize),title:c.title}})()");
   assert.equal(grid.columns,columns,'wrong columns at '+width);assert.ok(grid.size>=89&&grid.size<=145);
   assert.equal(grid.lines,2);assert.ok(grid.text>=13);assert.equal(grid.title,shelf[0].name);
   grids.push([width,grid.columns,Math.round(grid.size)]);
+ }
+ if(desktop.width<1670||desktop.height<912){
+  await ui("musicBridge.panelAction({type:'size',width:"+startBounds.width+",height:"+startBounds.height+"})");
+  await wait(()=>ui("Math.abs(innerWidth-"+startBounds.width+")<=1&&Math.abs(innerHeight-"+startBounds.height+")<=1"),'restore native layout');
  }
  const count=homeRequests;
  await ui("document.querySelector('.netease-cards').scrollTop=280;document.querySelectorAll('.netease-card')[18].click()");
@@ -56,5 +64,5 @@ process.argv.push('--show');const sleep=ms=>new Promise(r=>setTimeout(r,ms));asy
  assert.equal(await ui("document.querySelectorAll('.mu-sidebar-actions,.mu-source-label,.mu-theme-choices').length"),0);assert.equal(await ui("document.querySelector('.mu-app-title').textContent"),'青春沿岸の音乐播放器');assert.equal(await ui("document.querySelector('.mu-footer-lyrics').title"),'左键开关歌词 / 右键锁定歌词');
  assert.deepEqual(await ui("[...document.querySelectorAll('.mu-playlist-actions>button')].map(b=>b.textContent)"),['播放歌单','添加歌单']);assert.equal(await ui("document.querySelectorAll('.mu-playlist-filter,.mu-coverflow-card').length"),0);
 
- fs.writeFileSync(path.join(directory,'geometry.json'),JSON.stringify({ok:true,geometry},null,2));console.log(JSON.stringify({ok:true,grids,checks:['home scroll memory and manual refresh','compact desktop geometry','source sidebar and search','source playlist hero and rows','source controls and seek','original icon font','Starry brand and original icon font','continuous playlist scrolling','play/add-only actions without redundant filter','one bounded native window','one global toggle key']}));app.quit();
+ fs.writeFileSync(path.join(directory,'geometry.json'),JSON.stringify({ok:true,geometry},null,2));console.log(JSON.stringify({ok:true,grids,checks:['home scroll memory and manual refresh','compact desktop geometry','source sidebar and search','source playlist hero and rows','source controls and seek','original icon font','shared text faces and original icon font','continuous playlist scrolling','play/add-only actions without redundant filter','one bounded native window','one global toggle key']}));app.quit();
 })().catch(e=>{console.error(e.stack);app.exit(1)});

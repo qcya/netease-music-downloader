@@ -7,7 +7,7 @@ test('all exposed NetEase operations use checked-in upstream endpoint contracts'
  const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'../upstream/muonium/endpoints.json'))),methods=new Set(manifest.features.map(x=>x.method));
  client.invoke=async(method,args)=>{assert.ok(methods.has(method),method);assert.ok(Array.isArray(args));calls.push({method,args});return {body:{code:200}};};
  const service=createNeteaseService({client,accountRequest:(p,a,b)=>b?client.invoke(...b):client.call(p,a)});
- for(const op of service.operations)await service.request(op,{id:'123',ids:['123'],uid:'456',keyword:'YELLOW',name:'新建歌单',room:'room_123',inviter:'456',songId:'123',command:'PLAY'});
+ for(const op of service.operations)await service.request(op,{id:'123',ids:['123'],uid:'456',keyword:'YELLOW',name:'新建歌单',room:'room_123',inviter:'456',songId:'123',command:'PLAY',like:true});
  assert.equal(calls.length,service.operations.length);
  await assert.rejects(()=>service.request('playlist',{id:'https://evil.test'}),/编号/);
  await assert.rejects(()=>service.request('arbitraryCommand'),/操作/);

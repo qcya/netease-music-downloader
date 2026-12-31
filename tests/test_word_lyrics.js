@@ -12,11 +12,21 @@ test('word animation interpolates its audio clock, freezes on pause/seek and rel
  const seen=[],clock=window.MusicWords.clock(t=>seen.push(t));clock.sample(3,true);assert.equal(seen.at(-1),3);now=100;const [key,callback]=frames.entries().next().value;frames.delete(key);callback();assert.equal(seen.at(-1),3.1);
  clock.sample(8,false);assert.equal(frames.size,0);now=2000;assert.equal(seen.at(-1),8);document.hidden=true;clock.sample(9,true);assert.equal(frames.size,0);clock.stop();
 });
-test('translation progress uses sung durations, freezes over rests and preserves graphemes',()=>{
+test('multi-script word focus uses supplied intervals and preserves genuine rests, graphemes and whole words',()=>{
  const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path'),window={};
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/word-lyrics.js'),'utf8'),{window,WeakMap,Intl});
- const words=[{time:1,duration:1,text:'Hello'},{time:4,duration:1,text:' world'}],progress=window.MusicWords.translationProgress;
- for(const [time,value] of [[0,0],[1.5,.25],[2,.5],[3.5,.5],[4.5,.75],[5,1],[1.25,.125]])assert.equal(progress(words,time),value);
- assert.equal(progress([],1),null);
- assert.deepEqual(Array.from(window.MusicWords.graphemes('e\u0301👨‍👩‍👧‍👦中')),['e\u0301','👨‍👩‍👧‍👦','中']);
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/word-lyrics.js'),'utf8'),{window});
+ const {activeUnit,captionUnits}=window.MusicWords;
+ const units=captionUnits(['你','好 ','Hel','lo ','cafe\u0301 ','👨‍👩‍👧‍👦','日','本'].map((text,i)=>({time:i,duration:.8,text})));
+ assert.deepEqual(Array.from(units,x=>x.text),['你','好 ','Hello ','cafe\u0301 ','👨‍👩‍👧‍👦','日','本']);
+ for(const [time,value] of [[-.1,-1],[0,0],[1,1],[2.1,2],[2.9,-1],[3.2,2],[4.2,3],[7.3,6],[8,-1],[.8,-1]])assert.equal(activeUnit(units,time),value);
+ assert.equal(activeUnit([],50),-1);
+});
+
+test('split apostrophes, Arabic, Indic and Korean words and joined emoji keep their full visual unit',()=>{
+ const vm=require('node:vm'),fs=require('node:fs'),window={};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../app/word-lyrics'),'utf8'),{window});
+ const {activeUnit,captionUnits}=window.MusicWords;
+ const units=captionUnits(['don','’','t ','مر','حبا ','नम','स्ते ','안','녕 ','👩','\u200d','💻','与','你'].map((text,i)=>({time:i,duration:.7,text})));
+ assert.deepEqual(Array.from(units,x=>x.text),['don’t ','مرحبا ','नमस्ते ','안녕 ','👩‍💻','与','你']);
+ for(const [time,value] of [[1.1,-1],[2.3,0],[4.3,1],[6.3,2],[7.3,3],[9.8,-1],[11.3,4],[13,6]])assert.equal(activeUnit(units,time),value);
 });

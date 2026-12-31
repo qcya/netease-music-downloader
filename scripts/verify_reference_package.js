@@ -29,33 +29,61 @@ async function quit(run){await run("setTimeout(()=>musicBridge.windowAction('qui
  let run=await attach();const paths=await run('musicBridge.storagePaths()');
  assert.equal(path.resolve(paths.data).toLowerCase(),dir.toLowerCase(),'refusing to modify a real user profile');assert.equal(path.resolve(paths.cache),path.join(dir,'缓存'));assert.equal(path.resolve(paths.playlists),path.join(dir,'playlists'));
  const info=await run('musicBridge.appInfo()');assert.equal(info.version,require('../package.json').version);const backend=await run('musicBridge.checkPython()');assert.equal(backend.ok,true);assert.match(backend.version,/内置/);checks.push('actual packaged version, isolated paths and embedded backend');
+ await run("(()=>{const e=document.createElement('span');e.id='type-sample';e.textContent='青春 ABC123';document.body.append(e);return document.fonts.ready.then(()=>true)})()");
+ await client.send('DOM.enable');await client.send('CSS.enable');const dom=await client.send('DOM.getDocument');
+ const {nodeId}=await client.send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#type-sample'});
+ const {fonts}=await client.send('CSS.getPlatformFontsForNode',{nodeId});
+ assert.ok(fonts.some(f=>/Consolas-Bold/i.test(f.postScriptName)),'packaged Latin face');
+ if(process.env.MUSIC_EXPECT_YUPPY==='1')assert.ok(fonts.some(f=>/Yuppy/i.test(f.postScriptName)),'local CJK font');
+ await run("document.getElementById('type-sample').remove()");
+ checks.push('actual rendered fonts '+fonts.map(f=>f.postScriptName).join(' / '));
  const downloads=path.join(dir,'下载');fs.mkdirSync(downloads,{recursive:true});fs.writeFileSync(path.join(downloads,'离线验证.wav'),wav);fs.writeFileSync(path.join(downloads,'离线验证.lrc'),'[00:00.00]离线歌词第一行\n[00:05.00]离线歌词第二行');
  await run(`musicBridge.getSettings().then(s=>musicBridge.saveSettings({...s,downloadDir:${JSON.stringify(downloads)},apiBases:[${JSON.stringify(base)}],desktopLyricsEnabled:false,disclaimerAcceptedVersion:1}))`);
  await run("document.getElementById('welcome').close();document.getElementById('settings-button').click()");await wait(()=>run("!document.getElementById('settings-view').hidden"),'settings refresh missing');await run("document.getElementById('home-button').click();window.NeteaseViews.downloads()");await wait(()=>run("document.querySelector('.mu-downloads-page .row-play')"),'downloaded audio missing');
  assert.equal((await run('musicBridge.accountStatus()')).loggedIn,false);await run("[...document.querySelectorAll('.mu-downloads-page .row-play')].find(n=>n.textContent.includes('离线验证')).click()");await wait(()=>run("document.getElementById('music-audio').src.startsWith('file:')&&!document.getElementById('music-audio').paused"),'guest local playback failed');await wait(()=>run("document.getElementById('lyric-line').textContent.includes('离线歌词')"),'local LRC unavailable');checks.push('unauthenticated downloaded-file playback with sidecar lyrics');
  const layout=await run("(()=>({title:document.querySelector('.mu-app-title').textContent,obsolete:document.querySelectorAll('.mu-source-label,.mu-sidebar-actions,.mu-theme-choices').length,modes:[...document.querySelectorAll('.mu-search-modes button')].map(b=>b.textContent),tint:getComputedStyle(document.querySelector('.panel')).backgroundColor,seek:document.getElementById('seek').getBoundingClientRect().width,width:innerWidth}))()");assert.equal(layout.title,'青春沿岸の音乐播放器');assert.equal(layout.obsolete,0);assert.deepEqual(layout.modes,['歌曲','歌单']);assert.equal(Number(layout.tint.match(/[\d.]+/g).at(-1)),.79,'the default glass depth should be 79%');assert.ok(layout.seek<layout.width*.4);checks.push('compact shell, dark glass, compact seek and removed tool/theme/source rows');
- const caption=await run("(()=>{const s=getComputedStyle(document.querySelector('.row-info small'));return {color:s.color,font:s.fontFamily,shadow:s.textShadow,opacity:s.opacity,size:parseFloat(s.fontSize)}})()");assert.equal(caption.color,'rgb(195, 196, 212)');assert.ok(caption.font.includes('Starry'));assert.ok(caption.shadow.includes('2px'));assert.equal(caption.opacity,'1');assert.ok(caption.size>=12);checks.push('secondary metadata, shared UI font and readable minimum size');
+ const caption=await run("(()=>{const s=getComputedStyle(document.querySelector('.row-info small'));return {color:s.color,font:s.fontFamily,shadow:s.textShadow,opacity:s.opacity,size:parseFloat(s.fontSize)}})()");assert.equal(caption.color,'rgb(195, 196, 212)');assert.ok(caption.font.includes('Player Latin'));assert.ok(caption.shadow.includes('2px'));assert.equal(caption.opacity,'1');assert.ok(caption.size>=12);checks.push('secondary metadata, shared UI font and readable minimum size');
  await run("document.querySelector('.mu-footer-lyrics').click()");await wait(()=>run('musicBridge.floatingLyricsStatus().then(s=>s.open)'),'lyric window missing');await run("document.querySelector('.mu-footer-lyrics').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))");await wait(()=>run("musicBridge.floatingLyricsStatus().then(s=>s.locked&&!document.querySelector('.mu-lyric-lock').hidden)"),'native lyric lock and badge disagree');await run("document.querySelector('.mu-footer-lyrics').click()");await wait(()=>run('musicBridge.floatingLyricsStatus().then(s=>!s.open)'),'lyric window did not close');checks.push('desktop lyric left-toggle and native right-lock badge');
  const modes=[];for(let i=0;i<5;i++){modes.push(await run('window.NeteaseDesktopHost.state().mode'));await run("document.getElementById('mode').click()");}assert.equal(new Set(modes).size,5);checks.push('all five playback modes');
  await run("window.NeteaseDesktopHost.setQuality('exhigh')");await run(`window.NeteaseDesktopHost.play([${JSON.stringify(song)}])`);await wait(()=>run("document.getElementById('music-audio').src.startsWith('music-preview:')&&!document.getElementById('music-audio').paused"),'online transport failed');assert.ok(requests.some(r=>r.path==='/song/url/v1'&&r.level==='exhigh'));assert.equal(await run('window.NeteaseDesktopHost.getQuality().actual'),'lossless');assert.equal(await run('window.NeteaseDesktopHost.getQuality().verified'),true);assert.equal(await run('window.NeteaseDesktopHost.getQuality().format'),'wav');assert.equal(await run("document.querySelector('.mu-footer-quality').textContent"),'无损');
  await run("document.getElementById('music-audio').pause();document.getElementById('music-audio').currentTime=7;window.NeteaseDesktopHost.setQuality('higher')");await wait(()=>run("document.getElementById('music-audio').paused&&document.getElementById('music-audio').currentTime>=6.8&&window.NeteaseDesktopHost.getQuality().requested==='higher'"),'quality switch lost pause/position');assert.ok(requests.some(r=>r.path==='/song/url/v1'&&r.level==='higher'));checks.push('quality reaches audio API, honest fallback and preserved seek/pause');
- await run("document.getElementById('open-fullscreen').click()");const full=await connect(await wait(async()=>(await pages(port)).find(p=>p.url.endsWith('/fullscreen.html')),'fullscreen unavailable'));try{
-  const view=full.run;await wait(()=>view("document.querySelectorAll('.lyric.active .karaoke-word').length>0"),'classic YRC lyrics failed to mount');assert.equal(await view("document.querySelectorAll('kbd,.kinetic-stage').length"),0);assert.match(await view("document.getElementById('close').textContent"),/返回播放器/);
-  assert.equal(await view("getComputedStyle(document.documentElement).backgroundColor"),'rgb(0, 0, 0)');assert.equal(await view("document.getElementById('background-video').getAttribute('src')"),null);
-  await full.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});await view("document.fonts.ready.then(()=>{dispatchEvent(new Event('resize'));return true})");await sleep(150);
-  assert.ok(await view("(()=>{const r=document.querySelector('.lyric.active').getBoundingClientRect();return Math.abs(r.top+r.height/2-innerHeight/2)<2})()"),'packaged current lyric must be at screen center');
-  await view("document.getElementById('volume').value=.4;document.getElementById('volume').dispatchEvent(new Event('input'))");await wait(()=>run("document.getElementById('music-audio').volume===.4"),'classic volume control');
-  await view("document.getElementById('seek').value=6;document.getElementById('seek').dispatchEvent(new Event('change'))");await wait(()=>run("Math.abs(document.getElementById('music-audio').currentTime-6)<.2"),'classic seek control');assert.equal(await run("document.getElementById('music-audio').paused"),true);
-  await view("setTimeout(()=>document.getElementById('close').click(),30);true");await wait(async()=>!(await pages(port)).some(p=>p.url.endsWith('/fullscreen.html')),'return to player did not close fullscreen');
- }finally{full.close();}checks.push('classic full-screen YRC lyrics, default black, seek/volume and return without stopping audio');
- const modelFixture=path.resolve('.validation/alignment-chinese.wav');
- if(fs.existsSync(modelFixture)){
-  fs.copyFileSync(modelFixture,path.join(downloads,'离线模型.wav'));fs.writeFileSync(path.join(downloads,'离线模型.lrc'),'[00:00.00]让音乐陪伴每一天。今天也是美好的一天。');
-  await run("window.NeteaseViews.downloads()");await run("[...document.querySelectorAll('.mu-downloads-page .row-play')].find(n=>n.textContent.includes('离线模型')).click()");await wait(()=>run("!window.NeteaseDesktopHost.state().busy&&document.getElementById('lyric-line').textContent.includes('让音乐')"),'packaged model local LRC');await run("document.getElementById('music-audio').pause();document.getElementById('music-audio').currentTime=.8;document.getElementById('open-fullscreen').click()");
-  const modelView=await connect(await wait(async()=>(await pages(port)).find(p=>p.url.endsWith('/fullscreen.html')),'packaged model full screen'));
-  try{await wait(()=>modelView.run("document.querySelectorAll('.lyric.active .karaoke-word').length>=12&&[...document.querySelectorAll('.lyric.active .karaoke-word[data-progress]')].some(n=>n.textContent==='乐'&&Number(n.dataset.progress)>0&&Number(n.dataset.progress)<1)"),'packaged offline model did not provide real word timings');assert.equal((await pages(port)).filter(p=>p.url.startsWith('data:text/html,')).length,0,'main blur survived into full screen');assert.equal(await modelView.run("[...document.querySelectorAll('.lyric.active .karaoke-word:not(.karaoke-line)')].some(n=>Number(n.dataset.progress)===0)"),true);await modelView.run("setTimeout(()=>document.getElementById('close').click(),30);true");await wait(async()=>!(await pages(port)).some(p=>p.url.endsWith('/fullscreen.html')),'model view return');}finally{modelView.close();}
-  checks.push('packaged offline CPU model fills real Chinese LRC timings, unread words remain dim, no stale main blur');
- }
+ await run("document.getElementById('cover').click();document.querySelector('.track-copy').click()");
+ assert.ok(await run("!document.querySelector('#open-fullscreen,#choose-background')&&typeof musicBridge.openFullscreen==='undefined'"));
+ assert.ok(!(await pages(port)).some(p=>p.url.endsWith('/fullscreen.html')));
+ assert.ok(await run("document.getElementById('music-audio').paused&&Math.abs(document.getElementById('music-audio').currentTime-7)<.3"));
+ checks.push('cover is informational, keeps original player and audio position');
+ await run("document.getElementById('music-audio').currentTime=.8;document.querySelector('.mu-footer-lyrics').click()");
+ const overlay=await connect(await wait(async()=>(await pages(port)).find(p=>p.url.endsWith('/floating-lyrics.html')),'packaged desktop lyrics missing'));
+ try{
+  const view=overlay.run;
+  await wait(()=>view("document.querySelector('#lyric .is-singing')?.textContent==='本机'"),'YRC current word');
+  assert.equal(await view("document.getElementById('lyric').textContent"),'本机在线歌词');
+  assert.ok(await view("(()=>{const a=document.querySelector('#lyric .is-singing'),b=document.querySelector('#lyric .timed-word:not(.is-singing)');return +getComputedStyle(a).opacity>+getComputedStyle(b).opacity&&+getComputedStyle(b).opacity>0})()"));
+  for(const [time,text]of [[3,'在线歌词'],[7,'下一行'],[1,'本机']]){
+   await run("document.getElementById('music-audio').currentTime="+time);
+   await wait(async()=>await view("document.querySelector('#lyric .is-singing')?.textContent")===text,'seek did not update desktop word '+text);
+  }
+  assert.equal(await run("document.getElementById('music-audio').paused"),true);
+  // Hidden transparent windows need not produce a compositor screenshot.
+  // Read the actual line bounds here. Pixel checks use Electron's capturePage.
+  const bounds=await view("(()=>{const el=document.getElementById('lyric'),r=el.getBoundingClientRect();return {height:r.height,width:r.width,scroll:el.scrollWidth,visible:!el.hidden,font:getComputedStyle(el).fontFamily}})()");
+  assert.ok(bounds.visible&&bounds.width>0&&bounds.height>0&&bounds.scroll<=bounds.width+1);
+  assert.match(bounds.font,/Player Latin/);
+  checks.push('whole YRC sentence and active word, pause, forward and backward seek');
+  const modelFixture=path.resolve('.validation/alignment-chinese.wav');
+  if(fs.existsSync(modelFixture)){
+   fs.copyFileSync(modelFixture,path.join(downloads,'离线模型.wav'));fs.writeFileSync(path.join(downloads,'离线模型.lrc'),'[00:00.00]让音乐陪伴每一天。今天也是美好的一天。');
+   await run("window.NeteaseViews.downloads()");await wait(()=>run("[...document.querySelectorAll('.mu-downloads-page .row-play')].some(n=>n.textContent.includes('离线模型'))"),'fixture missing');
+   await run("[...document.querySelectorAll('.mu-downloads-page .row-play')].find(n=>n.textContent.includes('离线模型')).click()");
+   await wait(()=>run("!window.NeteaseDesktopHost.state().busy&&document.getElementById('lyric-line').textContent.includes('让音乐')"),'packaged model local LRC');
+   await run("document.getElementById('music-audio').pause();document.getElementById('music-audio').currentTime=.8");
+   await wait(()=>view("document.querySelectorAll('#lyric .timed-word').length>=12&&document.querySelector('#lyric .is-singing')?.textContent==='乐'"),'offline model failed to align this recording');
+   assert.equal(await view("document.getElementById('lyric').textContent"),'让音乐陪伴每一天。今天也是美好的一天。');
+   checks.push('packaged offline CPU model supplied word timings for local LRC');
+  }
+ }finally{overlay.close();}
+ await run("document.querySelector('.mu-footer-lyrics').click()");
+ await wait(()=>run("musicBridge.floatingLyricsStatus().then(s=>!s.open)"),'desktop lyrics still open');
  await run('window.NeteaseViews.downloads()');await wait(()=>run("document.querySelector('.mu-downloads-page .row-play')"),'downloads missing after online playback');await run("[...document.querySelectorAll('.mu-downloads-page .row-play')].find(n=>n.textContent.includes('离线验证')).click()");await wait(()=>run("document.getElementById('music-audio').src.startsWith('file:')&&!document.getElementById('music-audio').paused"),'local playback after stream failed');
  await run("window.NeteaseDesktopHost.setQuality('lossless');document.getElementById('music-audio').volume=.37;document.getElementById('music-audio').currentTime=3;while(window.NeteaseDesktopHost.state().mode!=='reverse')document.getElementById('mode').click();document.getElementById('music-audio').pause()");
  await wait(()=>{const s=JSON.parse(fs.readFileSync(path.join(dir,'playback-session.json'),'utf8'));return s.mode==='reverse'&&s.volume===.37&&s.file==='离线验证.wav'&&s.time>=2.8;},'persistent playback settings not saved');

@@ -1,36 +1,74 @@
 'use strict';
 (()=>{
- const mounted=new WeakMap(),translations=new WeakMap();
- const segmenter=typeof Intl!=='undefined'&&Intl.Segmenter?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
- const graphemes=text=>segmenter?Array.from(segmenter.segment(text||''),part=>part.segment):Array.from(text||'');
- // A translated sentence is not sung. Reveal its graphemes over the actual
- // original vocal intervals, excluding rests; do not invent alignment results.
- function translationProgress(words,time){
-  if(!words?.length)return null;
-  let total=0,sung=0;
-  for(const word of words){const duration=Math.max(0,Number(word.duration)||0);total+=duration;sung+=Math.max(0,Math.min(duration,time-word.time));}
-  return total?Math.max(0,Math.min(1,sung/total)):Number(time>=words.at(-1).time);
- }
- function paintTranslation(node,line,time){
-  const text=line?.translation||'',words=line?.words;
-  if(!words?.length){if(translations.get(node)!==text){node.textContent=text;translations.set(node,text);}return;}
-  let entry=translations.get(node);
-  if(!entry||typeof entry==='string'||entry.text!==text){
-   node.replaceChildren();for(const unit of graphemes(text)){const span=document.createElement('span');span.className='translation-unit';span.textContent=unit;node.append(span);}
-   entry={text};translations.set(node,entry);
+ const mounted=new WeakMap();
+ // A provider can time syllables, isolated combining marks or even half an emoji.
+ // Retain the intervals unchanged, grouping only the visible characters.
+ const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+ const tokens=new Intl.Segmenter(undefined,{granularity:'word'});
+ const perCharacter=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+ function captionUnits(words){
+  const units=[],pieces=words.map(w=>w.text.replace(/\s*\n\s*/g,' ')),line=pieces.join('');
+  const breaks=new Set();
+  for(const {index} of graphemes.segment(line))breaks.add(index);
+  for(const {index,segment,isWordLike} of tokens.segment(line)){
+   if(!isWordLike||perCharacter.test(segment))continue;
+   for(let j=1;j<segment.length;j++)breaks.delete(index+j);
   }
-  const progress=translationProgress(words,time),count=time<words[0].time?0:Math.max(1,Math.ceil(progress*node.children.length));
-  const singing=words.some(w=>time>=w.time&&time<w.time+Math.max(.12,w.duration));
-  for(let i=0;i<node.children.length;i++){const unit=node.children[i];unit.style.opacity=i<count?'1':'0';unit.classList.toggle('is-singing',singing&&i===count-1);}
+  let offset=0;
+  for(const [i,word] of words.entries()){
+   const text=pieces[i],last=units.at(-1);
+   const join=last&&!breaks.has(offset);
+   offset+=text.length;
+   const unit=join?last:{text:'',intervals:[]};
+   if(!join)units.push(unit);
+   unit.text+=text;
+   // Punctuation, whitespace and missing timings must not create a vocal cue.
+   if(word.duration>0&&/[\p{L}\p{N}\p{M}\p{Extended_Pictographic}]/u.test(text))
+    unit.intervals.push({start:word.time,end:word.time+word.duration});
+  }
+  return units;
+ }
+ function activeUnit(units,time){
+  let current=-1,latest=-Infinity;
+  for(let i=0;i<units.length;i++)for(const interval of units[i].intervals){
+   if(interval.start<=time&&interval.start>=latest&&time<interval.end){current=i;latest=interval.start;}
+  }
+  return current;
+ }
+ function paintTranslation(node,line){
+  // A translation is not a word alignment. Keep the complete sentence steady.
+  const text=line?.translation||'';
+  if(node.textContent!==text)node.textContent=text;
  }
  function paint(node,line,time){
-  const words=line?.words;if(!words?.length){if(mounted.get(node)!==line?.text){node.textContent=line?.text||'';mounted.set(node,line?.text);}return;}
+  const words=line?.words,text=(line?.text||'').replace(/\s*\n\s*/g,' ');
   let entry=mounted.get(node);
-  if(!entry||typeof entry==='string'||entry.words!==words){const key=JSON.stringify(words);if(!entry||entry.key!==key){node.replaceChildren();for(const word of words){const span=document.createElement('span');span.className='timed-word';span.textContent=word.text;node.append(span);}}entry={words,key};mounted.set(node,entry);}
-  for(let i=0;i<words.length;i++){const w=words[i],n=node.children[i];n.style.opacity=time>=w.time?'1':'0';n.classList.toggle('is-singing',time>=w.time&&time<w.time+Math.max(.12,w.duration));}
+  if(!words?.length){
+   if(entry!==text){node.textContent=text;mounted.set(node,text);}
+   return;
+  }
+  if(!entry||entry.words!==words||entry.text!==text){
+   const units=captionUnits(words);
+   if(units.map(u=>u.text).join('').trim()!==text.trim()||!units.some(u=>u.intervals.length)){
+    node.textContent=text;entry={text,words,units:[],active:-1};
+   }else{
+    const spans=units.map(unit=>{
+     const span=document.createElement('span');
+     span.className='timed-word';span.textContent=unit.text;return span;
+    });
+    node.replaceChildren(...spans);entry={text,words,units,spans,active:-1};
+   }
+   mounted.set(node,entry);
+  }
+  const index=activeUnit(entry.units,time);
+  if(index!==entry.active){
+   entry.spans[entry.active]?.classList.remove('is-singing');
+   entry.spans[index]?.classList.add('is-singing');
+   entry.active=index;
+  }
  }
  // Only runs while this caption is visible and its song is playing; a hidden or
  // paused caption owns no animation loop. New clock samples also handle seeks.
  function clock(paintFrame){let raf=0,base=0,at=0,playing=false;function stop(){cancelAnimationFrame(raf);raf=0;}function draw(){paintFrame(base+(playing?(performance.now()-at)/1000:0));if(playing&&!document.hidden)raf=requestAnimationFrame(draw);}return {sample(time,run){stop();base=Number(time)||0;at=performance.now();playing=!!run;draw();},stop};}
- window.MusicWords=Object.freeze({paint,paintTranslation,translationProgress,graphemes,clock});
+ window.MusicWords=Object.freeze({paint,paintTranslation,captionUnits,activeUnit,clock});
 })();

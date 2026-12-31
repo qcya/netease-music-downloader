@@ -58,24 +58,13 @@ const server=http.createServer((req,res)=>{
  await run("document.querySelector('[data-tab=search]').click()");await sleep(200);await run("document.getElementById('query').value='测试';document.getElementById('search-form').requestSubmit()");
  await wait(()=>run("document.querySelector('.row-info strong')?.textContent==='轨道测试音频'"),'Python search results not rendered');
  await run("document.querySelector('.row-play').click()");await wait(()=>run("document.getElementById('music-audio').src.startsWith('music-preview:')&&!document.getElementById('music-audio').paused"),'online stream failed');
- await run("document.getElementById('open-fullscreen').click()");
- const fullscreen=await connect(await wait(async()=>(await pages(port)).find(p=>p.url.endsWith('/fullscreen.html')),'packaged fullscreen unavailable'));
- try{
-  await wait(()=>fullscreen.run("document.getElementById('background-video').readyState>=2&&!document.getElementById('background-video').paused"),'packaged original background unavailable');
-  await fullscreen.run('document.fonts.ready');assert.ok(await fullscreen.run("document.fonts.check('16px Starry')"));
-  await wait(()=>fullscreen.run("document.getElementById('title').textContent==='轨道测试音频'&&document.querySelectorAll('.lyric').length===2"),'packaged fullscreen lyrics missing');
-  assert.ok(await fullscreen.run("document.getElementById('state').textContent.includes('试听片段')"),'fullscreen must label trial audio');
-  await fullscreen.run("document.querySelectorAll('.lyric')[1].click()");await wait(()=>run("document.getElementById('music-audio').currentTime>=5"),'packaged fullscreen seek failed');
-  await wait(()=>fullscreen.run("document.querySelector('.lyric.active')?.textContent==='继续航行'"),'packaged lyric sync failed');
-  await sleep(300);const shot=await fullscreen.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(dir,'fullscreen.png'),Buffer.from(shot.data,'base64'));
-  const before=await run("({src:document.getElementById('music-audio').src,time:document.getElementById('music-audio').currentTime})");
-  await fullscreen.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-  await wait(async()=>!(await pages(port)).some(p=>p.url.endsWith('/fullscreen.html')),'packaged Escape failed');
-  await sleep(200);assert.ok(await run(`!document.getElementById('music-audio').paused&&document.getElementById('music-audio').src===${JSON.stringify(before.src)}&&document.getElementById('music-audio').currentTime>${before.time}`));
- }finally{fullscreen.close();}
+ await run("document.getElementById('cover').click()");
+ assert.equal(await run("document.querySelector('#open-fullscreen')===null"),true);
+ assert.ok(!(await pages(port)).some(p=>p.url.endsWith('/fullscreen.html')));
+ assert.ok(await run("!document.getElementById('music-audio').paused"));
  trial=false;
  assert.equal(await run("getComputedStyle(document.querySelector('footer')).userSelect"),'none');assert.equal(await run("getComputedStyle(document.getElementById('query')).userSelect"),'text');
- await run("document.querySelector('.row-action').click()");await wait(()=>run("document.getElementById('status').textContent.startsWith('下载完成')"),'download failed');
+ await run("document.querySelector('.row-action').click();setTimeout(()=>document.querySelector('.mu-download-quality [data-default]')?.click(),80)");await wait(()=>run("document.getElementById('status').textContent.startsWith('下载完成')"),'download failed');
  await run("document.getElementById('tasks-button').click()");await wait(()=>run("document.querySelector('#task-list strong')?.textContent==='轨道测试音频'"),'task must show song name, not ID');
  await run("document.querySelector('#tasks-view .back-button').click()");
  assert.ok(fs.readdirSync(music).some(n=>n.includes('99000001')),'embedded backend did not write downloaded fixture');

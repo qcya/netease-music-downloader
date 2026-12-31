@@ -1,10 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('musicBridge', Object.freeze({
-  openFullscreen:state=>ipcRenderer.send('fullscreen:open',state),
-  updateFullscreen:state=>ipcRenderer.send('fullscreen:update',state),
-  onFullscreenActive:cb=>{const f=(_e,active)=>cb(active);ipcRenderer.on('fullscreen:active',f);return()=>ipcRenderer.removeListener('fullscreen:active',f);},
-  onFullscreenControl:cb=>{const f=(_e,message)=>cb(message);ipcRenderer.on('fullscreen:control',f);return()=>ipcRenderer.removeListener('fullscreen:control',f);},
   panelAction:message=>ipcRenderer.send('panel:action',message),
   getPlayerTheme:()=>ipcRenderer.invoke('theme:get'),
   setPlayerTheme:value=>ipcRenderer.invoke('theme:set',value),
@@ -44,9 +40,7 @@ contextBridge.exposeInMainWorld('musicBridge', Object.freeze({
   checkPython: () => ipcRenderer.invoke('system:python'),
   search: (q,page,limit) => ipcRenderer.invoke('music:search',q,page,limit),
   songInfo: id => ipcRenderer.invoke('music:song-info',id),
-  download: (ids,metadata) => ipcRenderer.invoke('music:download',ids,metadata),
-  choosePlayerBackground:()=>ipcRenderer.invoke('background:choose'),
-  clearPlayerBackground:()=>ipcRenderer.invoke('background:clear'),
+  download: (ids,metadata,quality) => ipcRenderer.invoke('music:download',ids,metadata,quality),
   playlist: id => ipcRenderer.invoke('music:playlist',id),
   openSong: id => ipcRenderer.invoke('music:open-song',id),
   playlistsList:()=>ipcRenderer.invoke('playlists:list'),
@@ -76,8 +70,8 @@ contextBridge.exposeInMainWorld('musicBridge', Object.freeze({
   listFiles: () => ipcRenderer.invoke('local:list'),
   deleteLocal:(name,confirmed)=>ipcRenderer.invoke('local:delete',name,confirmed),
   downloadHistory:()=>ipcRenderer.invoke('download:history'),
-  cancelDownload:id=>ipcRenderer.invoke('download:cancel',id),
-  retryDownload:id=>ipcRenderer.invoke('download:retry',id),
+  cancelDownload:(id,quality)=>ipcRenderer.invoke('download:cancel',id,quality),
+  retryDownload:(id,quality)=>ipcRenderer.invoke('download:retry',id,quality),
   showFloatingLyrics:()=>ipcRenderer.invoke('lyrics:open'),
   closeFloatingLyrics:()=>ipcRenderer.invoke('lyrics:close'),
   resetFloatingLyricsPosition:()=>ipcRenderer.invoke('lyrics:reset-position'),

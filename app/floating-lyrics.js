@@ -2,7 +2,9 @@
 const $=id=>document.getElementById(id);
 let prefs=null;
 let lastInfo={title:'桌面歌词',line:'',translation:''};
-function paintWords(time){if(lastInfo.words?.length){window.MusicWords.paint($('lyric'),{text:lastInfo.line,words:lastInfo.words},time);window.MusicWords.paintTranslation($('translate'),{translation:(lastInfo.translation||'').replace(/\s*\n\s*/g,' '),words:lastInfo.words},time);}}
+function paintWords(time){
+ if(lastInfo.words?.length)window.MusicWords.paint($('lyric'),{text:lastInfo.line,words:lastInfo.words},time);
+}
 const wordClock=window.MusicWords.clock(paintWords);
 let measurePending=false,shapeRevision=0,lastShape='';
 function fitLyricSize(size,measured,available){
@@ -66,7 +68,7 @@ function paint(){
   $('widget').hidden=noLyrics&&(x.autoHideEmpty===true||lastInfo.title==='桌面歌词');
   $('lyric').hidden=x.showOriginal===false||(x.autoHideEmpty===true&&noLyrics);
   $('translate').hidden=x.showTranslation===false||!lastInfo.translation;
-  if(lastInfo.words?.length&&!$('widget').hidden)wordClock.sample(lastInfo.time,lastInfo.playing);else wordClock.stop();
+  if(lastInfo.words?.length&&!$('widget').hidden&&!$('lyric').hidden)wordClock.sample(lastInfo.time,lastInfo.playing);else wordClock.stop();
   measure();
 }
 // Do not use -webkit-app-region:drag: Windows suppresses right-click in draggable areas.
@@ -103,10 +105,21 @@ window.addEventListener('blur',endDrag);
 document.body.addEventListener('contextmenu',event=>{
   event.preventDefault();if(locked)return;endDrag();window.floatingBridge.showMenu();
 });
-window.floatingBridge.onText(info=>{if(info&&info.line===lastInfo.line&&JSON.stringify(info.words)===JSON.stringify(lastInfo.words))info.words=lastInfo.words;lastInfo=info||lastInfo;paint()});
+window.floatingBridge.onText(info=>{
+ if(!info)return;
+ const same=info.line===lastInfo.line&&info.translation===lastInfo.translation&&info.title===lastInfo.title&&
+  JSON.stringify(info.words)===JSON.stringify(lastInfo.words);
+ if(same){
+  lastInfo.time=info.time;lastInfo.playing=info.playing;
+  if(lastInfo.words?.length&&!$('widget').hidden&&!$('lyric').hidden)wordClock.sample(info.time,info.playing);
+  return;
+ }
+ lastInfo=info;paint();
+});
 window.floatingBridge.onSettings(next=>{prefs=next;locked=!!next?.mouseThrough;paint()});
 window.floatingBridge.onLocked(value=>{locked=!!value;if(locked)endDrag();$('widget').dataset.locked=String(locked)});
 window.addEventListener('resize',measure);
 new ResizeObserver(measure).observe($('widget'));
 document.fonts?.ready.then(paint).catch(()=>{});
+document.fonts?.addEventListener?.('loadingdone',measure);
 window.floatingBridge.getSettings().then(next=>{prefs=next;locked=!!next?.mouseThrough;paint()}).catch(()=>paint());
