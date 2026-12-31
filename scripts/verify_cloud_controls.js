@@ -94,8 +94,8 @@ process.on('uncaughtException',e=>{console.error(e.stack);app.exit(1);});
  };
  await openQuality();
  assert.equal(downloaded.length,0);
- assert.equal(await ui("document.querySelector('.mu-download-quality [data-default]').dataset.quality"),prefs.quality);
- await ui("document.querySelector('.mu-download-quality [data-cancel]').click()");
+ assert.equal(await ui("document.querySelector('.mu-download-quality[open] [data-default]').dataset.quality"),prefs.quality);
+ await ui("document.querySelector('.mu-download-quality[open] [data-cancel]').click()");
  await wait(()=>ui("!document.querySelector('.mu-download-action').disabled"),'cancel quality picker');
  assert.equal(downloaded.length,0);
  for(const quality of ['lossless','mp3','best']){
@@ -104,8 +104,10 @@ process.on('uncaughtException',e=>{console.error(e.stack);app.exit(1);});
    await sleep(220);fs.mkdirSync(process.env.SHOT_PATH,{recursive:true});
    fs.writeFileSync(path.join(process.env.SHOT_PATH,'download.png'),(await panel.webContents.capturePage()).toPNG());
   }
-  await ui("document.querySelector('.mu-download-quality [data-quality="+quality+"]').click()");
-  await wait(()=>ui("!document.querySelector('.mu-download-action').disabled&&!document.querySelector('.mu-download-quality')"),'no download outcome');
+  // A closed dialog can be in the DOM for one frame. Target only the visible
+  // dialog when reopening immediately, just as a pointer or keyboard would.
+  await ui("document.querySelector('.mu-download-quality[open] [data-quality="+quality+"]').click()");
+  await wait(()=>ui("!document.querySelector('.mu-download-action').disabled&&!document.querySelector('.mu-download-quality')"),'no download outcome for '+quality);
   assert.equal(downloaded.at(-1).key.split('\0')[1],quality);
   assert.equal(downloaded.at(-1).meta.quality,quality);
   assert.equal(await ui("musicBridge.getSettings().then(x=>x.quality)"),prefs.quality);
