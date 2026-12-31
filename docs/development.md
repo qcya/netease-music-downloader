@@ -1,6 +1,6 @@
 # 开发与验证
 
-当前版本 3.2.0。右 Shift 和右上角叉号隐藏主窗口及其任务栏按钮，系统托盘保留打开和退出入口。音频始终由主播放器的 audio 元素持有。未播放且隐藏时不加载模型。后台启动提示关闭后，释放提示窗口的渲染器。
+当前版本 3.2.1。右 Shift 和右上角叉号隐藏主窗口及其任务栏按钮，系统托盘保留打开和退出入口。音频始终由主播放器的 audio 元素持有。未播放且隐藏时不加载模型。后台启动提示关闭后，释放提示窗口的渲染器。
 
 ## 架构
 
@@ -8,6 +8,7 @@
 - `player_theme.js` 限制玻璃深浅的范围。渲染器实时预览，完成调整后独立保存，其他设置写入会保留这一项。
 - `native_glass.js` 关闭系统外框；`native_blur.js` 与 `native/neutral_composition.cpp` 提供独立无染色模糊。圆角共用 `app/window-shape.js`，前景保持完整不透明。
 - `app/panel.*`、`app/restored-player.*`、`app/netease-hub.js` 是主页、网易云歌单、设置和本地下载界面；`app/player-controls.js` 管理播放按钮和粉色音量进度。
+- 底栏红心由 app/netease-hub.js 监听 music:state。仅在播放曲目编号或空闲状态变化时更新按钮，与列表共用喜欢集合、写入锁及账号校验。编号可由本地封面查询补全，不以曲名猜测。进度事件不触发网络请求。
 - `app/floating-lyrics.*`、`app/word-lyrics.js` 按当前播放时间高亮字词，`floating_window.js` 隔离各次窗口加载。旧全屏模块只用于历史回归，不打进发行包。
 - `lyric_alignment.js` 调度离线对齐；`lyric_model/align.py` 以实际音频对齐已有歌词。优先 YRC，失败保留原始歌词，不均分字数冒充识别。
 - `netease_service.js`、`muonium_api_client.js` 和 `upstream/muonium/` 提供网易云调用。Node/JVM 共用 endpoints.json 白名单，账号凭据留在主进程。
@@ -30,6 +31,6 @@ npm run build:win
 
 ## 验证
 
-Electron 脚本使用独立资料目录和隐藏窗口。`verify_cloud_controls.js` 用模拟账号和下载队列验证喜欢、头像、下载音质、切号和快速开关。`verify_lyric_reopen.js` 验证关闭时尚未完成的加载不会干扰新窗口。`verify_translation_captions.js` 验证整句与当前词。`verify_reference_package.js` 在解压包中使用本地测试音频与回环服务。运行 `scripts/create_lyric_test_audio.ps1` 后再测试可一并验证离线对齐。
+Electron 脚本使用独立资料目录和隐藏窗口。`verify_cloud_controls.js` 用模拟账号和下载队列验证播放栏与歌单双向更新、切歌时的延迟回执、窄窗口命中区域、头像、下载音质、切号和快速开关。`verify_lyric_reopen.js` 验证关闭时尚未完成的加载不会干扰新窗口。`verify_translation_captions.js` 验证整句与当前词。`verify_reference_package.js` 在解压包中使用本地测试音频与回环服务。运行 `scripts/create_lyric_test_audio.ps1` 后再测试可一并验证离线对齐。
 
 启动 `node_modules/.bin/electron.cmd scripts/verify_corner_resize.js` 可验证真实窗口配对、混合 DPI 下的位移误差、重新打开、双击恢复和 Ctrl+K。测试仅替换指针采样来源，使用隐藏窗口和本地模拟歌单。额外的跨屏往返及松手用例适用于左侧 150%、右侧 100% 的相邻双屏。结果中的耗时包含等待与采样，不能用来推算显示帧率。上游 UI 参考与许可位于 `upstream/muonium/ui-reference/`，不打入运行包。

@@ -17,7 +17,23 @@
  const request=async(op,args={})=>{try{return await bridge.neteaseRequest(op,args);}catch(error){throw Error(String(error?.message||'网易云请求失败，请稍后重试').replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,''));}};
  const protectedPlaylist=item=>Number(item?.specialType)===5;
  const ownedPlaylist=item=>!!uid&&String(item?.creator?.userId||item?.userId)===uid;
- function syncLikes(){for(const b of sheet.querySelectorAll('[data-like-id]')){const liked=likesReady&&likedIds.has(b.dataset.likeId),busy=likeBusy.size>0;b.setAttribute('aria-pressed',likesReady||!accountLoggedIn?String(liked):'mixed');b.setAttribute('aria-busy',String(busy||accountLoggedIn&&!likesReady&&!likesError));b.disabled=busy||accountLoggedIn&&!likesReady&&!likesError;b.title=accountLoggedIn&&!likesReady?(likesError?'重新读取喜欢状态':'正在读取喜欢状态'):liked?'取消喜欢':'喜欢';b.setAttribute('aria-label',b.title);}}
+ function syncLikeButton(button){
+  const id=button.dataset.likeId,playing=button===playingLike;
+  const liked=likesReady&&likedIds.has(id),loading=accountLoggedIn&&!likesReady&&!likesError;
+  const busy=!!id&&(likeBusy.size>0||loading);
+  button.disabled=!id||busy;
+  button.setAttribute('aria-pressed',id&&accountLoggedIn&&!likesReady?'mixed':String(liked));
+  button.setAttribute('aria-busy',String(busy));
+  const action=liked?'取消喜欢':'喜欢';
+  button.title=!id?'这首本地歌曲没有网易云编号，无法同步喜欢':
+   loading?'正在读取喜欢状态':likesError?'重新读取喜欢状态':
+   playing&&!accountLoggedIn?'登录网易云后喜欢当前歌曲':action+(playing?'当前歌曲':'');
+  button.setAttribute('aria-label',button.title);
+ }
+ function syncLikes(){
+  for(const button of sheet.querySelectorAll('[data-like-id]'))syncLikeButton(button);
+  syncLikeButton(playingLike);
+ }
  const favoritePlaylist=()=>cloudPlaylists.find(item=>protectedPlaylist(item)&&ownedPlaylist(item));
  const validLikedIds=items=>new Set(items.map(value=>String(value?.id??value)).filter(id=>/^\d{1,20}$/.test(id)));
  async function fetchFavoritePlaylist(item){
@@ -67,12 +83,15 @@
   if(!accountLoggedIn){account.click();return;}
   const generation=accountSerial,user=uid,id=String(track.id);
   if(!user||likeBusy.size){host.status('正在同步喜欢列表，请稍后再试');return;}
+  // Capture the action shown at click time, before a focus refresh can finish.
+  // A retry of unknown membership only reveals the current state.
+  const wanted=desired??(likesReady?!likedIds.has(id):undefined);
   if(likesPending)await likesPending;
   if(generation!==accountSerial)return;
   if(!likesReady&&!await readLikes(generation,user))return;
-  if(generation!==accountSerial||likeBusy.size)return;
-  const wanted=desired??!likedIds.has(id),item=favoritePlaylist();
-  if(likedIds.has(id)===wanted){host.status('已在我喜欢的音乐中');return;}
+  if(generation!==accountSerial||likeBusy.size||wanted===undefined)return;
+  if(likedIds.has(id)===wanted){host.status(wanted?'已在我喜欢的音乐中':'已取消喜欢');return;}
+  const item=favoritePlaylist();
   likeBusy.add(id);syncLikes();
   try{
    let failure;
@@ -167,9 +186,35 @@
  function image(url){const i=el('img','');i.draggable=false;i.decoding='async';const cover=host.cover(url);i.src=cover==='../assets/avatar.png'?'../assets/placeholder-cover.svg':cover;i.alt='';i.loading='lazy';i.onerror=()=>{i.onerror=null;i.src='../assets/placeholder-cover.svg';};return i;}
  function action(label,fn){const b=el('button','quiet-button',label);b.type='button';b.onclick=run(fn);return b;}
  function message(text){sheet.append(el('p','empty',text));}
- function favoriteButton(s){
-   const like=action('',()=>toggleLike(s));like.classList.add('mu-like-button');like.dataset.likeId=s.id;like.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>';return like;
+ function heartButton(className,handler){
+  const button=action('',handler);
+  button.classList.add(className);
+  button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>';
+  return button;
  }
+ function favoriteButton(s){
+  const like=heartButton('mu-like-button',()=>toggleLike(s));
+  like.dataset.likeId=s.id;
+  return like;
+ }
+ // The player owns the selection, even while browsing an unrelated playlist.
+ // Snapshot its ID before any asynchronous work, never the first visible row.
+ const playingLike=heartButton('mu-now-like',async()=>{
+  const id=playingLike.dataset.likeId;
+  if(!id||id!==String(host.state().track?.id))return;
+  try{await toggleLike({id});}catch(error){host.status(error.message,true);}
+ });
+ document.querySelector('.hero').append(playingLike);
+ function syncPlayingTrack(track){
+  const id=/^\d{1,20}$/.test(track?.id)?String(track.id):undefined;
+  if(playingLike.hidden===!track&&playingLike.dataset.likeId===id)return;
+  playingLike.hidden=!track;
+  if(id)playingLike.dataset.likeId=id;
+  else delete playingLike.dataset.likeId;
+  syncLikeButton(playingLike);
+ }
+ document.addEventListener('music:state',event=>syncPlayingTrack(event.detail.track));
+ syncPlayingTrack(host.state().track);
  function songs(items,{play=null,title='歌曲',container=null,showPlayAll=true}={}){
   const tracks=items.map(song);if(!tracks.length){if(container)container.append(el('p','empty','暂时没有歌曲。'));else message('暂时没有歌曲。');return container;}
   if(showPlayAll&&!container)sheet.append(action('播放全部',()=>play?play(0):host.play(tracks)));

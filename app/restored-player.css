@@ -299,9 +299,9 @@ dialog :focus-visible,.mu-playlist-menu :focus-visible {
 }
 .panel.mu-restored .sheet .track-row>.quiet-button:hover {background:#ffffff18;color:var(--ink)!important;}
 .panel.mu-restored .sheet .track-row>.mu-download-action {width:46px;font-size:12px;}
-.mu-restored .track-row :is(.mu-like-button,.mu-add-song) svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
-.mu-restored .track-row .mu-like-button[aria-pressed=true] svg {fill:var(--accent);stroke:var(--accent);}
-.mu-restored .track-row .mu-like-button[aria-pressed=mixed] svg {opacity:.55;}
+.mu-restored :is(.mu-like-button,.mu-now-like,.mu-add-song) svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+.mu-restored :is(.mu-like-button,.mu-now-like)[aria-pressed=true] svg {fill:var(--accent);stroke:var(--accent);}
+.mu-restored :is(.mu-like-button,.mu-now-like)[aria-pressed=mixed] svg {opacity:.55;}
 .mu-restored .mu-downloads-page,.mu-restored .mu-daily-page {display:flex;flex-direction:column;overflow:hidden;}
 .mu-restored .mu-daily-page {container-type:inline-size;}
 .mu-restored .mu-daily-page>.netease-tracks {
@@ -342,7 +342,17 @@ dialog :focus-visible,.mu-playlist-menu :focus-visible {
 .panel.mu-restored .orbital-art {width:50px;height:50px;flex:0 0 50px;}
 .panel.mu-restored .disc {border-radius:10px;background:none;overflow:hidden;}
 .panel.mu-restored .hero :is(.disc,.disc img,.track-copy) {cursor:default;pointer-events:none;}
-.panel.mu-restored .track-copy {position:relative;flex:1;min-width:0;overflow:hidden;}
+.panel.mu-restored .track-copy {position:relative;flex:0 1 auto;min-width:0;overflow:hidden;}
+.panel.mu-restored .hero .mu-now-like {
+ flex:0 0 34px;width:34px;height:34px;min-width:0;min-height:0;padding:0;margin:0;
+ display:grid;place-items:center;border:0;border-radius:50%;color:var(--soft)!important;background:transparent;
+}
+.panel.mu-restored .hero .mu-now-like[hidden] {display:none;}
+.panel.mu-restored .hero .mu-now-like svg {width:19px;height:19px;}
+.panel.mu-restored .hero .mu-now-like:enabled:hover {color:var(--accent)!important;background:#f5a9c818;}
+.panel.mu-restored .hero .mu-now-like:focus-visible {outline:2px solid var(--accent);outline-offset:1px;}
+.panel.mu-restored .hero .mu-now-like:disabled {opacity:.48;cursor:default;}
+.panel.mu-restored .hero .mu-now-like[aria-busy=true] {cursor:progress;}
 .panel.mu-restored .track-copy h1,.panel.mu-restored #track-artist {
  font-family:var(--ui)!important;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }

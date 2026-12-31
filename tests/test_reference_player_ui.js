@@ -15,11 +15,13 @@ class Element{
  showModal(){this.open=true;}close(){this.open=false;this.listeners?.close?.();}click(){return this.onclick?.();}
 }
 const flush=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
-function setup(respond,initialStatus=async()=>({loggedIn:false})){const panel=new Element('main'),tabs=new Element('nav'),account=new Element('button'),volume=new Element('div'),player=new Element('div'),seek=new Element('input'),body=new Element('body');panel.append(tabs,account,volume,player,seek);body.append(panel);const calls=[];let changed,play=null;
+function setup(respond,initialStatus=async()=>({loggedIn:false})){const panel=new Element('main'),tabs=new Element('nav'),account=new Element('button'),volume=new Element('div'),player=new Element('div'),seek=new Element('input'),body=new Element('body');panel.append(tabs,account,volume,player,seek);body.append(panel);const calls=[];let changed,play=null,track=null;
+ const listeners={};player.append(new Element('div','hero'));
+ function setTrack(value){track=value;listeners['music:state']?.({detail:{track}});}
  const bridge={neteaseRequest:async(op,args)=>{calls.push([op,args]);return respond(op,args);},accountStatus:initialStatus,onAccountStatus:cb=>{changed=cb;},panelAction(){}};
- const host={state:()=>({track:null}),cover:u=>u||'../assets/avatar.png',status(){},show(){},play:(...args)=>{play=args;},download:async()=>({ok:true}),next(){}};
- const document={createElement:t=>new Element(t),body,getElementById:id=>id==='account-entry'?account:id==='seek'?seek:body.querySelectorAll('#'+id)[0],querySelector:s=>({'.panel':panel,'.tabs':tabs,'.volume':volume,'.player':player}[s]||body.querySelector(s))};
- const context={window:{NeteaseDesktopHost:host,musicBridge:bridge},document,console,Promise,Set,Map,Error,String,Number,Math,Date,setTimeout,clearTimeout};vm.runInNewContext(source,context);const cloud=tabs.querySelector('.mu-cloud-playlists');return {host,cloud,calls,change:v=>changed(v),body,sheet:panel.querySelector('.netease-hub'),views:context.window.NeteaseViews,get play(){return play;}};
+ const host={state:()=>({track}),cover:u=>u||'../assets/avatar.png',status(){},show(){},play:(...args)=>{play=args;},download:async()=>({ok:true}),next(){}};
+ const document={addEventListener:(name,fn)=>{listeners[name]=fn;},createElement:t=>new Element(t),body,getElementById:id=>id==='account-entry'?account:id==='seek'?seek:body.querySelectorAll('#'+id)[0],querySelector:s=>({'.panel':panel,'.tabs':tabs,'.volume':volume,'.player':player}[s]||body.querySelector(s))};
+ const context={window:{NeteaseDesktopHost:host,musicBridge:bridge},document,console,Promise,Set,Map,Error,String,Number,Math,Date,setTimeout,clearTimeout};vm.runInNewContext(source,context);const cloud=tabs.querySelector('.mu-cloud-playlists');return {host,cloud,calls,setTrack,change:v=>changed(v),body,sheet:panel.querySelector('.netease-hub'),views:context.window.NeteaseViews,get play(){return play;}};
 }
 const list=(id,owner)=>({id,name:'歌单'+id,creator:{userId:owner},coverImgUrl:'https://p.music.126.net/'+id});
 test('guest keeps cloud login invitation; stale account playlists cannot replace current user or logout',async()=>{
@@ -108,4 +110,88 @@ test('the sidebar creates a cloud playlist and adds it to the account list',asyn
 });
 test('home has only recommendations and an adjacent SVG refresh that requests fresh playlists',async()=>{
  let generation=0;const ui=setup(op=>op==='personalized'?{result:[]}:op==='popular'?{playlists:[list('fresh'+(++generation),'99')]}:{playlist:[]});await flush();await ui.views.home();assert.equal(ui.sheet.querySelector('.sheet-heading').children[0].textContent,'推荐歌单');assert.equal(ui.sheet.querySelector('.home-intro'),null);const refresh=ui.sheet.querySelector('.mu-home-refresh');assert.ok(refresh.innerHTML.includes('<svg'));assert.equal(refresh.textContent,'');assert.equal(ui.sheet.querySelector('.netease-card').children[1].textContent,'歌单fresh1');await refresh.click();assert.equal(ui.sheet.querySelector('.netease-card').children[1].textContent,'歌单fresh2');assert.equal(ui.calls.filter(([op])=>op==='popular').length,2);assert.equal(ui.calls.filter(([op])=>op==='personalized').length,2);
+});
+
+test('footer heart follows late local IDs, still works while paused and never guesses a title match',async()=>{
+ const ids=new Set(['42']);
+ const ui=setup((op,args)=>{
+  if(op==='userPlaylists')return {playlist:[]};
+  if(op==='likes')return {ids:[...ids]};
+  if(op==='like'){args.like?ids.add(args.id):ids.delete(args.id);return {code:200};}
+  throw Error('Unexpected '+op);
+ },async()=>({loggedIn:true,userId:'7'}));
+ await flush();
+ const heart=ui.body.querySelector('.mu-now-like');
+ assert.ok(heart?.hidden,'no heart until a track exists');
+ const track={key:'local:test.wav',file:'test.wav',local:true,name:'示例'};
+ ui.setTrack(track);
+ assert.ok(!heart.hidden&&heart.disabled);
+ await heart.click();
+ assert.equal(ui.calls.filter(([op])=>op==='like').length,0);
+ ui.setTrack({...track,id:'42'});
+ assert.equal(heart['aria-pressed'],'true');
+ await heart.click();
+ assert.equal(heart['aria-pressed'],'false');
+ assert.deepEqual([...ids],[]);
+ ui.setTrack({...track,id:'42-other'});
+ assert.ok(heart.disabled);
+ ui.setTrack(null);
+ assert.ok(heart.hidden);
+});
+test('progress events cost no requests, a late write cannot repaint a different song',async()=>{
+ let release;const ids=[];
+ const ui=setup((op,args)=>{
+  if(op==='userPlaylists')return {playlist:[]};
+  if(op==='likes')return {ids};
+  if(op==='like')return new Promise(resolve=>{release=()=>{ids.push(args.id);resolve({code:200});};});
+ },async()=>({loggedIn:true,userId:'7'}));
+ await flush();
+ const heart=ui.body.querySelector('.mu-now-like'),before=ui.calls.length;
+ for(let frame=0;frame<120;frame++)ui.setTrack({id:11,key:'online:11'});
+ assert.equal(ui.calls.length,before);assert.equal(heart?.['aria-pressed'],'false');
+ const pending=heart.click();await flush();
+ ui.setTrack({id:'12',key:'online:12'});
+ release();await pending;
+ assert.deepEqual(ids,['11']);
+ assert.equal(heart.dataset.likeId,'12');
+ assert.equal(heart['aria-pressed'],'false');
+ ui.setTrack({id:'11',key:'online:11'});
+ assert.equal(heart['aria-pressed'],'true');
+ ui.change({loggedIn:false});await flush();
+ assert.equal(heart['aria-pressed'],'false');
+});
+
+test('a refresh completing between heart click and write cannot reverse the visible intent',async()=>{
+ let release,reading=false;
+ const ui=setup(op=>{
+  if(op==='userPlaylists')return {playlist:[{...list('10','7'),specialType:5}]};
+  if(op==='likes')return reading?new Promise(resolve=>{release=resolve;}):{ids:[]};
+  if(op==='songDetail')return {songs:[{id:42,name:'示例'}]};
+  if(op==='like')throw Error('unintended mutation');
+ },async()=>({loggedIn:true,userId:'7'}));
+ await flush();ui.setTrack({id:'42',key:'online:42'});
+ const heart=ui.body.querySelector('.mu-now-like');
+ assert.equal(heart['aria-pressed'],'false');
+ reading=true;
+ const refresh=ui.cloud.querySelector('.mu-cloud-row').children[0].click();
+ await flush();assert.ok(release);
+ const click=heart.click();
+ reading=false;release({ids:['42']});
+ await Promise.all([refresh,click]);
+ assert.equal(ui.calls.filter(([op])=>op==='like').length,0);
+ assert.equal(heart['aria-pressed'],'true');
+});
+test('retrying an unknown favorite reveals the status without silently reversing it',async()=>{
+ let offline=true;
+ const ui=setup(op=>{
+  if(op==='userPlaylists')return {playlist:[]};
+  if(op==='likes'){if(offline)throw Error('offline');return {ids:['42']};}
+  if(op==='like')throw Error('unintended mutation');
+ },async()=>({loggedIn:true,userId:'7'}));
+ await flush();ui.setTrack({id:'42',key:'online:42'});
+ const heart=ui.body.querySelector('.mu-now-like');
+ assert.equal(heart['aria-pressed'],'mixed');assert.equal(heart.disabled,false);
+ offline=false;await heart.click();
+ assert.equal(ui.calls.filter(([op])=>op==='like').length,0);
+ assert.equal(heart['aria-pressed'],'true');
 });
