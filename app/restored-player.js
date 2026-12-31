@@ -66,7 +66,8 @@
   send({type:cancel?'cancel':'end'});
  }
  root.addEventListener('pointerdown',e=>{
-  if(active||!e.isPrimary||e.button!==0||e.defaultPrevented)return;
+  if(!e.isPrimary||e.button!==0||e.defaultPrevented)return;
+  if(active)end(null,true); // A previous capture may have been lost on task switching.
   const resize=grip.contains(e.target);
   if(!resize&&!canDrag(e))return;
   e.preventDefault();e.stopPropagation();
@@ -74,7 +75,7 @@
   target.setPointerCapture(e.pointerId);
   active={id:e.pointerId,target};root.dataset.drag=kind;
   send({type:'begin',kind,native:true,mouse:e.pointerType==='mouse',
-    grip:resize?{right:innerWidth-e.clientX,bottom:innerHeight-e.clientY}:undefined});
+    grip:resize?{right:innerWidth-e.clientX,bottom:innerHeight-e.clientY}:{left:e.clientX,top:e.clientY}});
  },true);
  root.addEventListener('pointermove',e=>{
   if(active){

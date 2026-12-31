@@ -1,6 +1,6 @@
 {
   "name": "netease-music-desktop-electron",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "private": true,
   "description": "青春沿岸の音乐播放器：右 Shift 呼出、网易云与桌面歌词",
   "main": "main.js",

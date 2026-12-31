@@ -30,9 +30,12 @@ function createDesktopOverlay({
  BrowserWindow,screen,getWindow,ensureWindow,getSaved=()=>({}),getTheme=()=> 'dark',
  save=()=>{},onVisibility=()=>{},applyGlass=require('./native_glass').applyGlass,
  attachBlur=require('./native_blur').attachNeutralBlur,placeBehind=require('./window_stack').placeBehind,
- moveWindows=require('./window_stack').moveTogether,beginResize=require('./window_stack').beginNativeResize
+ moveWindows=require('./window_stack').moveTogether,beginResize=require('./window_stack').beginNativeResize,
+ beginMove=require('./window_stack').beginNativeMove,getPinned=()=>true,
+ raiseOverFullscreen=require('./window_stack').raiseOverFullscreen
 }){
  let ready=false,requested=false,opened=false,closed=false,listening=false;
+ let minimized=false,pinned,refreshPending=false,settle=null;
  let gesture=null,poll=null,display=null,rect=null,glassHost=null,releaseBlur=null;
  const alive=w=>w&&!w.isDestroyed();
  const nearest=()=>screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -42,7 +45,45 @@ function createDesktopOverlay({
  }
  function syncStack(){
   const w=getWindow();
-  if(opened&&alive(w)&&alive(glassHost))placeBehind(glassHost,w);
+  if(!opened||!alive(w)||w.isMinimized?.())return;
+  pinned??=getPinned()!==false;
+  for(const target of [glassHost,w]){
+   if(alive(target)&&target.isVisible?.()!==false&&target.isAlwaysOnTop?.()!==pinned)
+    target.setAlwaysOnTop?.(pinned);
+  }
+  if(alive(glassHost))placeBehind(glassHost,w);
+ }
+ function cancelSettle(){clearTimeout(settle);settle=null;}
+ function blur(){
+  finishGesture();cancelSettle();
+  const w=getWindow();
+  if(!opened||!pinned||!alive(w)||!w.isVisible?.())return;
+  settle=setTimeout(()=>{
+   settle=null;
+   if(!opened||!pinned||w!==getWindow()||!alive(w)||!w.isVisible()||
+      w.isFocused?.()||w.isMinimized?.()||gesture)return;
+   if(raiseOverFullscreen(w))syncStack();
+  },140);
+  settle.unref?.();
+ }
+ function setPinned(value){
+  cancelSettle();pinned=value;syncStack();
+ }
+ function readFrame(w,exact=false){
+  if(!alive(w)||w.isMinimized?.())return;
+  const actual=w.getBounds();
+  if(actual.width<=0||actual.height<=0||actual.x===-32000||actual.y===-32000)return;
+  // Don't feed fractional scaling's rounding error back into the saved size.
+  const changedSize=Math.abs(actual.width-rect.width)>2||Math.abs(actual.height-rect.height)>2;
+  if(exact||changedSize||Math.abs(actual.x-rect.x)>1||Math.abs(actual.y-rect.y)>1){
+   rect={...rect,x:actual.x,y:actual.y};
+   if(changedSize){rect.width=actual.width;rect.height=actual.height;}
+   display=matching(rect,screen.getAllDisplays())||display;
+  }
+  if(alive(glassHost)){
+   const rear=glassHost.getBounds();
+   if(['x','y','width','height'].some(k=>Math.abs(rear[k]-actual[k])>1))glassHost.setBounds(actual);
+  }
  }
  function setFrame(w){
   w.setBounds(rect);
@@ -86,27 +127,39 @@ function createDesktopOverlay({
   if(!alive(getWindow())){ready=false;ensureWindow();return;}
   if(!ready)return;
   const w=getWindow();
+  w.setSkipTaskbar?.(false);
+  if(w.isMinimized?.())w.restore();
+  if(minimized)restore();
   if(!opened){
    rect=bounds();display=matching(rect,screen.getAllDisplays())||nearest();
    place(w);opened=true;
   }
-  w.setSkipTaskbar?.(false);if(w.isMinimized?.())w.restore();
-  createGlass();publish();w.setAlwaysOnTop?.(false);material(true);w.show();w.focus();syncStack();onVisibility(true);
+  createGlass();publish();material(true);w.show();w.focus();syncStack();onVisibility(true);
+ }
+ // Minimising via the taskbar is distinct from closing to the tray. Leave the
+ // foreground HWND to Windows so the same button can restore it in place.
+ function minimize(){
+  if(!opened||closed)return;
+  cancelSettle();minimized=true;opened=false;requested=false;
+  finishGesture();destroyGlass();onVisibility(false);publish();
+ }
+ function restore(){
+  const w=getWindow();
+  if(!minimized||closed||!alive(w)||w.isMinimized?.())return;
+  minimized=false;opened=true;requested=true;
+  const previous=rect;readFrame(w);
+  if(rect!==previous)save({...rect,layoutVersion:3});
+  createGlass();material(true);syncStack();publish();onVisibility(true);
  }
  function finishGesture(){
   if(!gesture)return;
   const {kind,initial,native}=gesture;
   clearInterval(poll);poll=null;gesture=null;
   if(!rect)return;
-  if(native&&alive(getWindow())){
-   // A resize may give a different monitor the majority of the window.
-   // Rebase just once after release so saving/reopening uses Electron's new
-   // DIP space. Ignore 1px conversion noise to avoid accumulating drift.
-   const actual=getWindow().getBounds();
-   if(Math.abs(actual.width-rect.width)>2||Math.abs(actual.height-rect.height)>2){
-    rect={...actual};
-    display=matching(rect,screen.getAllDisplays())||display;
-   }
+  if(native)readFrame(getWindow(),kind==='move');
+  if(refreshPending){
+   refreshPending=false;
+   if(opened)refresh();
   }
   const resized=rect.width!==initial.width||rect.height!==initial.height;
   if(resized||rect.x!==initial.x||rect.y!==initial.y)save({...rect,layoutVersion:3});
@@ -116,18 +169,18 @@ function createDesktopOverlay({
   }
  }
  function suspend(){
-  requested=false;opened=false;finishGesture();destroyGlass();const w=getWindow();
+  cancelSettle();requested=false;opened=false;minimized=false;finishGesture();destroyGlass();const w=getWindow();
   if(alive(w)){w.hide();w.setSkipTaskbar?.(true);}
   material(false);onVisibility(false);publish();
  }
  function init(){ready=true;if(requested)unfold();}
  function resize(w,g){
   const {initial,area}=g;
-  let dx,dy,released=false;
+  let dx,dy;
   if(g.native){
    const point=g.native.sample();
-   if(!point){finishGesture();return;}
-   ({dx,dy}=point);released=!point.down;
+   if(!point?.down){finishGesture();return;}
+   ({dx,dy}=point);
   }else{
    const cursor=screen.getCursorScreenPoint();
    dx=cursor.x-g.start.x;dy=cursor.y-g.start.y;
@@ -146,13 +199,19 @@ function createDesktopOverlay({
    const applied=g.native&&alive(glassHost)&&g.native.resize(width-initial.width,height-initial.height);
    if(!applied&&changed)place(w);
   }
-  if(released)finishGesture();
  }
  function tick(){
   const g=gesture,w=getWindow();
   if(!g||!rect||!display)return;
   if(!alive(w)){finishGesture();return;}
   if(g.kind==='resize'){resize(w,g);return;}
+  if(g.native){
+   const p=g.native.sample();
+   // On release a game can immediately recenter its cursor, before the
+   // renderer's pointerup IPC reaches us. Never use that position to move.
+   if(!p?.down||!alive(glassHost)||!g.native.move(p))finishGesture();
+   return;
+  }
   const cursor=screen.getCursorScreenPoint();
   if(cursor.x===g.last.x&&cursor.y===g.last.y)return;
   g.last=cursor;
@@ -176,19 +235,23 @@ function createDesktopOverlay({
   if(message.type==='collapse'){suspend();return true;}
   if(!opened||!rect)return false;
   if(message.type==='begin'&&['move','resize'].includes(message.kind)){
-   finishGesture();syncStack();
+   finishGesture();
+   if(message.native&&message.mouse)readFrame(w);
+   syncStack();
    const start=!message.native&&Number.isFinite(message.x)&&Number.isFinite(message.y)
     ?{x:message.x,y:message.y}:screen.getCursorScreenPoint();
    const sizing=message.kind==='resize';
    if(sizing)display=matching(rect,screen.getAllDisplays())||display;
-   const native=sizing&&message.native&&message.mouse&&alive(glassHost)?beginResize(w,glassHost,message.grip):null;
+   const native=message.native&&message.mouse&&alive(glassHost)?
+    (sizing?beginResize:beginMove)(w,glassHost,message.grip):null;
+   if(native?.released)return true;
    gesture={kind:message.kind,start,last:start,initial:{...rect},area:{...display.workArea},native,
     width:rect.width,height:rect.height};
    poll=setInterval(tick,sizing?12:8);poll.unref?.();tick();return true;
   }
   if(message.type==='move'){tick();return true;}
   if(message.type==='end'||message.type==='cancel'){
-   if(message.type==='end')tick();
+   if(message.type==='end'&&!(gesture?.kind==='move'&&gesture.native))tick();
    finishGesture();return true;
   }
   const preset=message.type==='height'&&Number.isFinite(message.value)?{height:message.value}:
@@ -201,9 +264,13 @@ function createDesktopOverlay({
  }
  function refresh(){
   if(!opened)return;
-  finishGesture();const w=getWindow();if(!alive(w))return;
+  if(gesture){refreshPending=true;return;}
+  const w=getWindow();if(!alive(w)||w.isMinimized?.())return;
+  readFrame(w);
   display=matching(rect,screen.getAllDisplays())||nearest();
-  rect=recover(rect,screen.getAllDisplays(),display.workArea);place(w);syncStack();publish();
+  const next=recover(rect,screen.getAllDisplays(),display.workArea);
+  if(Object.keys(next).some(key=>rect[key]!==next[key])){rect=next;place(w);}
+  syncStack();publish();
  }
  const events=['display-added','display-removed','display-metrics-changed'];
  function ensureListeners(){if(listening)return;listening=true;for(const event of events)screen.on(event,refresh);}
@@ -212,7 +279,7 @@ function createDesktopOverlay({
   releaseBlur?.();releaseBlur=null;
   try{releaseBlur=attachBlur(glassHost,{theme});}catch{console.warn('Native blur unavailable; retaining the dark translucent surface.');}
  }
- return {init,unfold,suspend,collapse:suspend,syncStack,setTheme,finishGesture,
+ return {init,unfold,suspend,minimize,restore,blur,collapse:suspend,syncStack,setTheme,setPinned,finishGesture,
   toggle(){if(opened||requested)suspend();else unfold();},action,bounds,refresh,
   owns:s=>alive(getWindow())&&getWindow().webContents===s,isVisible:()=>opened,
   close(){closed=true;suspend();if(listening)for(const event of events)screen.removeListener?.(event,refresh);}

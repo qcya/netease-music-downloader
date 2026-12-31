@@ -63,7 +63,8 @@ const checks=[];
  const dragEvents=[];ipcMain.on('panel:action',(event,message)=>{if(event.sender===panel.webContents)dragEvents.push(message);});
  async function pressAt(x,y){dragEvents.length=0;panel.webContents.sendInputEvent({type:'mouseMove',x:Math.round(x),y:Math.round(y)});panel.webContents.sendInputEvent({type:'mouseDown',x:Math.round(x),y:Math.round(y),button:'left',clickCount:1});await sleep(60);const began=dragEvents.some(m=>m.type==='begin');panel.webContents.sendInputEvent({type:'mouseMove',x:500,y:70});panel.webContents.sendInputEvent({type:'mouseUp',x:500,y:70,button:'left',clickCount:1});await sleep(60);return began;}
  for(const width of [760,1670]){
-  panel.setBounds({...panel.getBounds(),width});await sleep(100);
+  panel.setBounds({...panel.getBounds(),width});
+  await wait(()=>ui("document.querySelector('.mu-window-drag').offsetWidth==="+width),'drag band layout '+width);
   const hit=await ui("(()=>{const r=s=>{const b=document.querySelector(s).getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height}};return {band:r('.mu-window-drag'),unit:Number(getComputedStyle(document.querySelector('.panel')).getPropertyValue('--mu-unit')),search:r('#query'),refresh:r('.mu-home-refresh'),back:r('.mu-page-back'),card:r('.netease-card')}})()");
   assert.equal(hit.band.h,56);assert.equal(hit.band.x,0);assert.equal(hit.band.w,width);
   assert.equal(await pressAt(width*.55,hit.band.h-6),true,'lower blank band starts dragging at '+width);

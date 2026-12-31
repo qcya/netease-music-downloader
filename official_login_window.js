@@ -5,7 +5,7 @@ const {randomUUID}=require('node:crypto');
 function isOfficialLoginURL(value){
  try{const u=new URL(value),host=u.hostname.toLowerCase();return u.protocol==='https:'&&!u.username&&!u.password&&(['reg.163.com','passport.163.com'].includes(host)||['music.163.com','qq.com','gtimg.com'].some(domain=>host===domain||host.endsWith('.'+domain)));}catch{return false;}
 }
-function createOfficialLoginWindow({BrowserWindow,session,onToken,onStatus=()=>{},setTimer=setTimeout,clearTimer=clearTimeout,retryDelayMs=5000,setLoadingTimer=setTimeout,clearLoadingTimer=clearTimeout,loadingTimeoutMs=4000}){
+function createOfficialLoginWindow({BrowserWindow,session,getParent=()=>null,onToken,onStatus=()=>{},setTimer=setTimeout,clearTimer=clearTimeout,retryDelayMs=5000,setLoadingTimer=setTimeout,clearLoadingTimer=clearTimeout,loadingTimeoutMs=4000}){
  let active=null;
  const qqURL='https://music.163.com/api/sns/authorize?snsType=5&clientType=web2&callbackType=Login&forcelogin=true';
  const notify=state=>{try{onStatus(state)}catch{}};
@@ -22,6 +22,8 @@ function createOfficialLoginWindow({BrowserWindow,session,onToken,onStatus=()=>{
   const isolated=session.fromPartition('official-login-'+randomUUID());
   const options={width:920,height:700,minWidth:650,minHeight:520,show:mode!=='qq',title:'网易云音乐官方登录',autoHideMenuBar:true,
    webPreferences:{session:isolated,sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}};
+  const parent=getParent();
+  if(parent&&!parent.isDestroyed())options.parent=parent;
   const primary=new BrowserWindow(options),item={mode,primary,session:isolated,cookies:isolated.cookies,windows:new Set([primary]),closed:false,busy:false,last:'',changed:null,timer:null,dismissTimer:null,launchTimer:null,readyTimer:null,stopTimer:null,forcedStop:false,reloaded:false,launchChecking:false,loginOpened:false,launched:false,retries:0,dismissed:false,failed:false,returning:false};active=item;
   isolated.setPermissionRequestHandler?.((_wc,_permission,cb)=>cb(false));
   isolated.on?.('will-download',event=>event.preventDefault());

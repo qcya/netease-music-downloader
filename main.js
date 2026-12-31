@@ -334,7 +334,7 @@ function pruneCache(limitMB=1024, excludeId=null) {
 
 
 function config() {
-  const defaultSettings = { downloadDir: getDefaultDir(), favoritesDir:path.join(getDefaultDir(),'收藏'), setupCompleted:false, disclaimerAcceptedVersion:0,desktopLyricsEnabled:true,miniPlayerEnabled:false,floatingLyricsPosition:null,playerBackgroundPath:'', quality: 'best', playbackQuality:'standard', playerTheme:'dark', glassDepth:79, apiBases: [], cacheLimitMB: 1024, parallelDownloads: 3, floatingLyrics:normalizeLyrics() };
+  const defaultSettings = { downloadDir: getDefaultDir(), favoritesDir:path.join(getDefaultDir(),'收藏'), setupCompleted:false, disclaimerAcceptedVersion:0,desktopLyricsEnabled:true,miniPlayerEnabled:false,floatingLyricsPosition:null,playerBackgroundPath:'', quality: 'best', playbackQuality:'standard', playerTheme:'dark', playerAlwaysOnTop:true, glassDepth:79, apiBases: [], cacheLimitMB: 1024, parallelDownloads: 3, floatingLyrics:normalizeLyrics() };
   try {
     const stored = portableStorage.normalizeSettings(JSON.parse(fs.readFileSync(configFile(), 'utf8')));
     if (stored && typeof stored === 'object') {
@@ -343,7 +343,7 @@ function config() {
       const bases = Array.isArray(stored.apiBases) ? stored.apiBases.filter(x => typeof x === 'string') : [];
       const cacheLimitMB = [512,1024,2048,5120].includes(stored.cacheLimitMB) ? stored.cacheLimitMB : 1024;
       const parallelDownloads = [1,2,3,4,6].includes(stored.parallelDownloads) ? stored.parallelDownloads : 3;
-      return {downloadDir:dir, favoritesDir:typeof stored.favoritesDir==='string'&&path.isAbsolute(stored.favoritesDir)?stored.favoritesDir:path.join(dir,'收藏'),setupCompleted:stored.setupCompleted===true,disclaimerAcceptedVersion:Number(stored.disclaimerAcceptedVersion)===1?1:0,desktopLyricsEnabled:typeof stored.desktopLyricsEnabled==='boolean'?stored.desktopLyricsEnabled:true,miniPlayerEnabled:stored.miniPlayerEnabled===true,floatingLyricsPosition:normalizePosition(stored.floatingLyricsPosition),playerBackgroundPath:typeof stored.playerBackgroundPath==='string'&&path.isAbsolute(stored.playerBackgroundPath)&&BACKGROUND_EXTS.has(path.extname(stored.playerBackgroundPath).toLowerCase())?stored.playerBackgroundPath:'',quality,playerTheme:require('./player_theme').normalizeTheme(stored.playerTheme),glassDepth:require('./player_theme').glassDepth(stored.glassDepth),playbackQuality:['standard','higher','exhigh','lossless','hires'].includes(stored.playbackQuality)?stored.playbackQuality:'standard',apiBases:bases,cacheLimitMB,parallelDownloads,floatingLyrics:normalizeLyrics(stored.floatingLyrics)};
+      return {downloadDir:dir, favoritesDir:typeof stored.favoritesDir==='string'&&path.isAbsolute(stored.favoritesDir)?stored.favoritesDir:path.join(dir,'收藏'),setupCompleted:stored.setupCompleted===true,disclaimerAcceptedVersion:Number(stored.disclaimerAcceptedVersion)===1?1:0,desktopLyricsEnabled:typeof stored.desktopLyricsEnabled==='boolean'?stored.desktopLyricsEnabled:true,miniPlayerEnabled:stored.miniPlayerEnabled===true,floatingLyricsPosition:normalizePosition(stored.floatingLyricsPosition),playerBackgroundPath:typeof stored.playerBackgroundPath==='string'&&path.isAbsolute(stored.playerBackgroundPath)&&BACKGROUND_EXTS.has(path.extname(stored.playerBackgroundPath).toLowerCase())?stored.playerBackgroundPath:'',quality,playerAlwaysOnTop:stored.playerAlwaysOnTop!==false,playerTheme:require('./player_theme').normalizeTheme(stored.playerTheme),glassDepth:require('./player_theme').glassDepth(stored.glassDepth),playbackQuality:['standard','higher','exhigh','lossless','hires'].includes(stored.playbackQuality)?stored.playbackQuality:'standard',apiBases:bases,cacheLimitMB,parallelDownloads,floatingLyrics:normalizeLyrics(stored.floatingLyrics)};
     }
   } catch { /* first run */ }
   return defaultSettings;
@@ -403,7 +403,7 @@ function writeConfig(value) {
   });
   const cacheLimitMB = [512,1024,2048,5120].includes(value.cacheLimitMB) ? value.cacheLimitMB : 1024;
   const parallelDownloads = [1,2,3,4,6].includes(value.parallelDownloads) ? value.parallelDownloads : 3;
-  const result = {downloadDir:dir,favoritesDir,setupCompleted,disclaimerAcceptedVersion:Number(value.disclaimerAcceptedVersion)===1?1:0,desktopLyricsEnabled:typeof value.desktopLyricsEnabled==='boolean'?value.desktopLyricsEnabled:config().desktopLyricsEnabled,miniPlayerEnabled:config().miniPlayerEnabled,floatingLyricsPosition:config().floatingLyricsPosition,playerBackgroundPath:typeof value.playerBackgroundPath==='string'&&path.isAbsolute(value.playerBackgroundPath)&&BACKGROUND_EXTS.has(path.extname(value.playerBackgroundPath).toLowerCase())?value.playerBackgroundPath:'',quality,playerTheme:config().playerTheme,glassDepth:config().glassDepth,playbackQuality:normalizeQuality(value.playbackQuality||config().playbackQuality),apiBases:[...new Set(clean)],cacheLimitMB,parallelDownloads,floatingLyrics:normalizeLyrics({...value.floatingLyrics,mouseThrough:config().floatingLyrics.mouseThrough})};
+  const result = {downloadDir:dir,favoritesDir,setupCompleted,disclaimerAcceptedVersion:Number(value.disclaimerAcceptedVersion)===1?1:0,desktopLyricsEnabled:typeof value.desktopLyricsEnabled==='boolean'?value.desktopLyricsEnabled:config().desktopLyricsEnabled,miniPlayerEnabled:config().miniPlayerEnabled,floatingLyricsPosition:config().floatingLyricsPosition,playerBackgroundPath:typeof value.playerBackgroundPath==='string'&&path.isAbsolute(value.playerBackgroundPath)&&BACKGROUND_EXTS.has(path.extname(value.playerBackgroundPath).toLowerCase())?value.playerBackgroundPath:'',quality,playerAlwaysOnTop:config().playerAlwaysOnTop,playerTheme:config().playerTheme,glassDepth:config().glassDepth,playbackQuality:normalizeQuality(value.playbackQuality||config().playbackQuality),apiBases:[...new Set(clean)],cacheLimitMB,parallelDownloads,floatingLyrics:normalizeLyrics({...value.floatingLyrics,mouseThrough:config().floatingLyrics.mouseThrough})};
   ensureData();
   const currentDir=config().downloadDir;
   const changed=path.resolve(currentDir)!==path.resolve(dir);
@@ -660,7 +660,7 @@ async function fetchLyrics(id, force=false) {
 const firstPositionPolicy=createFirstPositionPolicy({readState:()=>readJSON(path.join(app.getPath('userData'),'lyric-position-policy.json'),null),writeState:state=>writeJSONAtomic(path.join(app.getPath('userData'),'lyric-position-policy.json'),state),lock:()=>persistFloatingLyricsLock(true)});
 const floatingLyrics=createFloatingLyricsController({BrowserWindow,Menu,baseDir:__dirname,getMainWindow:()=>win,getSettings:()=>config().floatingLyrics,getSavedPosition:()=>config().floatingLyricsPosition,onBoundsChanged:persistFloatingLyricsPosition,onCloseRequest:()=>persistDesktopLyricsEnabled(false),onOpenSettings:()=>{topPanel.unfold();if(win&&!win.isDestroyed())win.webContents.send('lyrics:open-settings');},screen:require('electron').screen});
 const startupNotice=require('./startup_notice').createStartupNotice({BrowserWindow,screen,shell});
-const topPanel=createDesktopOverlay({BrowserWindow,screen,baseDir:__dirname,getWindow:()=>win,ensureWindow:()=>createWindow(),getTheme:()=>config().playerTheme,getSaved:()=>readJSON(path.join(app.getPath('userData'),'overlay-layout.json'),{}),save:prefs=>writeJSONAtomic(path.join(app.getPath('userData'),'overlay-layout.json'),prefs),onVisibility:visible=>{if(visible)startupNotice.close();updateIdlePower();}});
+const topPanel=createDesktopOverlay({BrowserWindow,screen,baseDir:__dirname,getWindow:()=>win,ensureWindow:()=>createWindow(),getTheme:()=>config().playerTheme,getPinned:()=>config().playerAlwaysOnTop,getSaved:()=>readJSON(path.join(app.getPath('userData'),'overlay-layout.json'),{}),save:prefs=>writeJSONAtomic(path.join(app.getPath('userData'),'overlay-layout.json'),prefs),onVisibility:visible=>{if(visible)startupNotice.close();updateIdlePower();}});
 const recentDiscovery=require('./recent_discovery').createRecentDiscovery({getFile:()=>portableStorage.cacheFile('recent-discovery.json'),getBases:()=>config().apiBases,fetchJSON:async(url,options)=>{const r=await net.fetch(url,options);if(!r.ok)throw Error('HTTP '+r.status);return r.json();}});
 const popularPlaylists=require('./popular_playlists').createPopularPlaylists({fetchJSON:async(url,options)=>{const r=await net.fetch(url,options);if(!r.ok)throw Error('HTTP '+r.status);return r.json();}});
 
@@ -692,8 +692,9 @@ function createWindow() {
     win.setAppDetails({appId: APPLICATION_ID, appIconPath: appIcon(), appIconIndex:0});
   }
   win.on?.('focus',()=>{floatingLyrics.setMainFocused(true);topPanel.syncStack();});
-  win.on?.('blur',()=>{topPanel.finishGesture();floatingLyrics.setMainFocused(false);});
-  win.on?.('minimize',()=>topPanel.collapse());
+  win.on?.('blur',()=>{topPanel.blur();floatingLyrics.setMainFocused(false);});
+  win.on?.('minimize',()=>topPanel.minimize());
+  win.on?.('restore',()=>topPanel.restore());
   win.webContents.on('will-navigate', event=>event.preventDefault());
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   // ready-to-show can precede renderer event subscriptions. Publish the final
@@ -752,7 +753,7 @@ app.whenReady().then(() => {
   neteaseApiClient=createNeteaseApiClient();
   const accountApi=createOriginalAccountApi({getOriginal:()=>process.env.MUSIC_DOWNLOADER_TEST_DISABLE_ORIGINAL==='1'?null:muoniumApi,fallback:(command,args)=>neteaseApiClient.call(command,args)});
   neteaseAccount=createNeteaseAccount({api:accountApi,safeStorage:safeStorage||{isEncryptionAvailable:()=>false},file:path.join(app.getPath('userData'),'netease-account-v3.enc'),onChange:()=>{accountRevision++;onlineMedia.clearAvailability();if(win&&!win.isDestroyed())win.webContents.send('account:status',neteaseAccount.status());}});
-  officialLogin=createOfficialLoginWindow({BrowserWindow,session,onToken:(value,isCurrent)=>isCurrent()?neteaseAccount.importWebCookie('MUSIC_U='+value):{status:'cancelled'},onStatus:state=>{if(state.state==='cancelled')neteaseAccount.cancel();if(win&&!win.isDestroyed())win.webContents.send('account:web-status',state);}});
+  officialLogin=createOfficialLoginWindow({BrowserWindow,session,getParent:()=>win,onToken:(value,isCurrent)=>isCurrent()?neteaseAccount.importWebCookie('MUSIC_U='+value):{status:'cancelled'},onStatus:state=>{if(state.state==='cancelled')neteaseAccount.cancel();if(win&&!win.isDestroyed())win.webContents.send('account:web-status',state);}});
   try{
     muoniumApi=createMuoniumApiClient({directory:path.join(app.isPackaged?process.resourcesPath:__dirname,'backend/muonium')});
     neteaseService=createNeteaseService({client:muoniumApi,accountRequest:(endpoint,params,binding)=>neteaseAccount.requestOriginal(muoniumApi,endpoint,params,binding)});
@@ -792,6 +793,17 @@ app.whenReady().then(() => {
   ipcMain.handle('startup:get',event=>{assertMainSender(event);return startup.get();});
   ipcMain.handle('startup:set',(event,enabled)=>{assertMainSender(event);return startup.set(enabled);});
   ipcMain.on('panel:action',(event,message)=>topPanel.action(event.sender,message));
+  ipcMain.handle('panel:pin',(event,value)=>{
+    assertMainSender(event);
+    if(typeof value!=='boolean')throw Error('窗口置顶设置无效');
+    const file=configFile(),previous=readJSON(file,{});
+    const before=previous.playerAlwaysOnTop!==false;
+    try{
+      topPanel.setPinned(value);
+      writeJSONAtomic(file,{...previous,playerAlwaysOnTop:value});
+      return value;
+    }catch(error){topPanel.setPinned(before);throw error;}
+  });
   ipcMain.handle('theme:depth',(event,value)=>{
     assertMainSender(event);
     const depth=require('./player_theme').glassDepth(value);

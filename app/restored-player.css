@@ -57,16 +57,21 @@ dialog :focus-visible,.mu-playlist-menu :focus-visible {
 .mu-restored:is(.mu-can-drag,[data-drag="move"]) {cursor:move;}
 .mu-restored[data-drag="resize"],.mu-restored[data-drag="resize"] * {cursor:nwse-resize!important;}
 .mu-restored[data-drag] * {transition:none!important;}
-.mu-restored .mu-window-close,.mu-restored .mu-page-back,.mu-restored .settings-back {
+.mu-restored .mu-window-close,.mu-restored .mu-window-pin,.mu-restored .mu-page-back,.mu-restored .settings-back {
  position:absolute;top:12px;right:14px;z-index:20;
  display:grid;place-items:center;margin:0;padding:0;width:32px;height:32px;
  border-radius:10px;border:0;box-shadow:none;background:transparent!important;
 }
-.mu-restored .mu-page-back,.mu-restored .settings-back {position:fixed;right:50px;}
-.mu-restored :is(.mu-window-close,.mu-page-back,.settings-back) svg,.mu-home-refresh svg,.mu-nav-icon svg {
+.mu-restored .mu-page-back,.mu-restored .settings-back {position:fixed;right:86px;}
+.mu-restored :is(.mu-window-close,.mu-window-pin,.mu-page-back,.settings-back) svg,.mu-home-refresh svg,.mu-nav-icon svg {
  width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
 }
 .mu-restored :is(.mu-page-back,.settings-back,.mu-home-refresh):hover {background:#ffffff17!important;}
+.mu-restored .mu-window-pin {right:50px;}
+.mu-restored .mu-window-pin[aria-pressed="false"] svg {transform:rotate(36deg);}
+.mu-restored .mu-window-pin[aria-pressed="true"] {color:var(--accent)!important;background:#f5a9c81a!important;}
+.mu-restored .mu-window-pin[aria-pressed="true"] svg path:first-child {fill:currentColor;}
+.mu-restored .mu-window-pin:hover {background:#f5a9c82c!important;}
 .mu-restored .mu-window-close:hover {background:#ff758536!important;}
 .mu-restored .mu-window-close:hover svg {stroke:#ffc6ce;}
 .panel.mu-restored #resize-grip {
@@ -176,7 +181,7 @@ dialog :focus-visible,.mu-playlist-menu :focus-visible {
 }
 .mu-restored .sheet-heading {
  display:flex;align-items:center;justify-content:flex-start;gap:8px;
- margin:0;padding:0 76px 0 0;height:56px;min-height:56px;
+ margin:0;padding:0 112px 0 0;height:56px;min-height:56px;
 }
 .mu-restored .sheet h2 {margin:0;font-weight:600;font-size:19px;line-height:1.35;}
 .mu-restored .sheet-heading>h2 {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -239,7 +244,7 @@ dialog :focus-visible,.mu-playlist-menu :focus-visible {
 }
 .mu-restored .mu-playlist-heading>h2 {
  width:100%;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
- padding-right:74px;font-size:clamp(17px,1.8vw,24px);line-height:1.4;
+ padding-right:110px;font-size:clamp(17px,1.8vw,24px);line-height:1.4;
 }
 .panel.mu-restored .mu-playlist-heading :is(.mu-playlist-meta,.mu-playlist-creator,.mu-likes-recovery) {
  margin:0;line-height:18px;font-size:12px;color:var(--soft)!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -429,7 +434,7 @@ dialog :focus-visible,.mu-playlist-menu :focus-visible {
  .mu-restored .row-number {width:23px;}
  .mu-restored .row-play>img {width:31px;height:31px;}
  .panel.mu-restored .mu-playlist-page>.mu-playlist-hero {gap:13px;}
- .mu-restored .mu-playlist-heading>h2 {padding-right:65px;font-size:16px;}
+ .mu-restored .mu-playlist-heading>h2 {padding-right:106px;font-size:16px;}
 }
 @media(max-width:680px) {
  .panel.mu-restored {--mu-nav-width:158px;--page-pad:14px;}
@@ -474,7 +479,7 @@ dialog :is(input:not([type=checkbox],[type=range]),select) {
 .mu-restored .sheet input {accent-color:var(--accent);}
 #settings-view {padding-bottom:24px;}
 #settings-view .sheet-heading {position:sticky;top:0;z-index:2;backdrop-filter:blur(20px);background:linear-gradient(#1c1d2980,#1c1d2920);border-bottom:1px solid var(--hairline);}
-#settings-view .sheet-heading .settings-back {position:absolute;right:calc(50px - var(--page-pad) - 9px);}
+#settings-view .sheet-heading .settings-back {position:absolute;right:calc(86px - var(--page-pad) - 9px);}
 #settings-view> :not(.sheet-heading) {max-width:680px;}
 #settings-view .window-pref {
  display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;margin:7px 0 0;
@@ -483,6 +488,15 @@ dialog :is(input:not([type=checkbox],[type=range]),select) {
 #settings-view .window-pref output {padding-left:6px;color:var(--soft);font-variant-numeric:tabular-nums;font-size:12px;}
 #settings-view .window-pref :is(input,select) {width:min(52%,280px);height:32px;margin:0;}
 #settings-view .window-pref input[type=range] {appearance:auto;padding:0;cursor:pointer;background:none!important;border:0;}
+#settings-view .pin-pref {cursor:pointer;}
+#settings-view .pin-pref small {display:block;font-size:12px;color:var(--soft);}
+#settings-view .pin-pref input[type=checkbox] {
+ appearance:none;display:grid;align-items:center;flex:none;cursor:pointer;
+ width:36px;height:20px;min-height:0;padding:3px;border:none;border-radius:12px;background:#ffffff38!important;
+}
+#settings-view .pin-pref input::after {content:"";width:14px;height:14px;border-radius:50%;background:var(--ink);}
+#settings-view .pin-pref input:checked {background:var(--accent)!important;}
+#settings-view .pin-pref input:checked::after {transform:translateX(16px);background:#351f2a;}
 #settings-view .account-panel {border:1px solid var(--hairline);background:#ffffff05!important;border-radius:12px;padding:12px 15px;}
 #settings-view .two-actions {display:flex;gap:8px;flex-wrap:wrap;}
 #settings-view #save-settings,#settings-view #quit {margin:16px 10px 0 0;}

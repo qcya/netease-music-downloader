@@ -37,6 +37,12 @@ async function quit(run){await run("setTimeout(()=>musicBridge.windowAction('qui
  if(process.env.MUSIC_EXPECT_YUPPY==='1')assert.ok(fonts.some(f=>/Yuppy/i.test(f.postScriptName)),'local CJK font');
  await run("document.getElementById('type-sample').remove()");
  checks.push('actual rendered fonts '+fonts.map(f=>f.postScriptName).join(' / '));
+ const pinned="document.getElementById('window-pin').getAttribute('aria-pressed')",pref="document.getElementById('window-on-top').checked";
+ await wait(()=>run("!document.getElementById('window-pin').disabled"),'pin control not ready');
+ assert.equal(await run(pinned),'true');assert.equal(await run(pref),true);
+ await run("document.getElementById('window-pin').click()");
+ await wait(()=>run("musicBridge.getSettings().then(s=>s.playerAlwaysOnTop===false)"),'pin did not persist');
+ assert.equal(await run(pinned),'false');assert.equal(await run(pref),false);
  const downloads=path.join(dir,'下载');fs.mkdirSync(downloads,{recursive:true});fs.writeFileSync(path.join(downloads,'离线验证.wav'),wav);fs.writeFileSync(path.join(downloads,'离线验证.lrc'),'[00:00.00]离线歌词第一行\n[00:05.00]离线歌词第二行');
  await run(`musicBridge.getSettings().then(s=>musicBridge.saveSettings({...s,downloadDir:${JSON.stringify(downloads)},apiBases:[${JSON.stringify(base)}],desktopLyricsEnabled:false,disclaimerAcceptedVersion:1}))`);
  await run("document.getElementById('welcome').close();document.getElementById('settings-button').click()");await wait(()=>run("!document.getElementById('settings-view').hidden"),'settings refresh missing');await run("document.getElementById('home-button').click();window.NeteaseViews.downloads()");await wait(()=>run("document.querySelector('.mu-downloads-page .row-play')"),'downloaded audio missing');
@@ -112,6 +118,11 @@ async function quit(run){await run("setTimeout(()=>musicBridge.windowAction('qui
  run=await attach();
  await wait(()=>run("document.getElementById('glass-value').textContent==='73%'&&document.querySelector('.panel').style.getPropertyValue('--glass-depth')==='73%'"),'glass depth not restored after app restart');
  checks.push('custom glass depth restored after restart');
+ assert.equal(await run(pinned),'false');assert.equal(await run(pref),false);
+ await run("document.getElementById('window-on-top').click()");
+ await wait(()=>run("musicBridge.getSettings().then(s=>s.playerAlwaysOnTop===true)"),'settings did not re-enable pin');
+ assert.equal(await run(pinned),'true');assert.equal(await run(pref),true);
+ checks.push('default pin, unpin via title bar, persist across restart and re-pin via preferences');
  await wait(()=>run("window.NeteaseDesktopHost.state().track?.file==='离线验证.wav'&&document.getElementById('music-audio').paused"),'local paused session not restored');assert.equal(await run('window.NeteaseDesktopHost.state().mode'),'reverse');assert.equal(await run('window.NeteaseDesktopHost.state().volume'),.37);assert.equal(await run('window.NeteaseDesktopHost.getQuality().requested'),'lossless');assert.ok(fs.existsSync(cache));assert.ok(fs.existsSync(path.join(paths.playlists,'cache-test-sentinel.json')));assert.ok(fs.existsSync(path.join(downloads,'离线验证.wav')));
  await run('window.NeteaseViews.downloads()');await wait(()=>run("document.querySelector('.mu-downloads-page .row-play')"),'downloads after cache deletion missing');await run("[...document.querySelectorAll('.mu-downloads-page .row-play')].find(n=>n.textContent.includes('离线验证')).click()");await wait(()=>run("!document.getElementById('music-audio').paused"),'playback after cache deletion failed');checks.push('cache deletion/restart preserves downloads, playlists, volume, mode and quality');
  await quit(run);

@@ -1,6 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('musicBridge', Object.freeze({
+  setPlayerAlwaysOnTop:value=>ipcRenderer.invoke('panel:pin',value),
   panelAction:message=>ipcRenderer.send('panel:action',message),
   getPlayerTheme:()=>ipcRenderer.invoke('theme:get'),
   setPlayerTheme:value=>ipcRenderer.invoke('theme:set',value),

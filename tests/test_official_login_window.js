@@ -6,7 +6,7 @@ function fixture(onToken=async()=>({loggedIn:true}),options={}){
  const cookies=new EventEmitter();cookies.rows=[];cookies.get=async()=>cookies.rows;
  const ses=new EventEmitter();ses.cookies=cookies;ses.clearStorageData=async()=>{ses.cleared=true};ses.setPermissionRequestHandler=fn=>{ses.permission=fn};
  class Window extends EventEmitter{constructor(config){super();this.options=config;this.dead=false;this.shown=0;this.webContents=new EventEmitter();this.webContents.setWindowOpenHandler=fn=>{this.handler=fn};this.webContents.executeJavaScript=async code=>{if(options.blockUntilStop&&!releaseLoading){await new Promise(r=>{releaseLoading=r})}if(code.includes('typeof window.g_cbLogin'))return ++readyChecks>(options.readyAfter||0);if(!code.includes('const button='))this.script=code;return true};this.webContents.loadURL=async url=>{this.redirect=url};this.webContents.stop=()=>{this.stopped=true;releaseLoading?.()};this.webContents.reload=()=>{this.reloaded=true;queueMicrotask(()=>this.webContents.emit('dom-ready'))};current=this;}loadURL(url){this.url=url;queueMicrotask(()=>this.webContents.emit('dom-ready'));return options.neverFinish?new Promise(()=>{}):Promise.resolve()}isDestroyed(){return this.dead}close(){this.dead=true;this.emit('closed')}show(){this.shown++}focus(){}}
- const ctrl=createOfficialLoginWindow({BrowserWindow:Window,session:{fromPartition:p=>{partition=p;return ses}},onToken,onStatus:s=>notifications.push(s),setTimer:fn=>{timer=fn;return 42},clearTimer:()=>{timer=null},setLoadingTimer:fn=>{loadingTimer=fn;return 43},clearLoadingTimer:()=>{loadingTimer=null}});
+ const ctrl=createOfficialLoginWindow({BrowserWindow:Window,getParent:options.getParent,session:{fromPartition:p=>{partition=p;return ses}},onToken,onStatus:s=>notifications.push(s),setTimer:fn=>{timer=fn;return 42},clearTimer:()=>{timer=null},setLoadingTimer:fn=>{loadingTimer=fn;return 43},clearLoadingTimer:()=>{loadingTimer=null}});
  return {ctrl,ses,cookies,get window(){return current},get partition(){return partition},get timer(){return timer},runTimer(){const fn=timer;timer=null;fn?.()},runLoadingTimer(){const fn=loadingTimer;loadingTimer=null;fn?.()},notifications};
 }
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -69,4 +69,13 @@ test('closing clears pending retries',async()=>{
 });
 test('exhausted retries stop and report how to retry',async()=>{
  let calls=0;const f=fixture(async()=>{calls++;throw Error('offline')});f.ctrl.open();f.cookies.rows=[{name:'MUSIC_U',domain:'.music.163.com',value:'fixture_secret_123'}];f.cookies.emit('changed',{},f.cookies.rows[0],'explicit',false);await tick();await tick();for(let n=0;n<3;n++){assert.equal(typeof f.timer,'function');f.runTimer();await tick();await tick();}assert.equal(calls,4);assert.equal(f.timer,null);assert.match(f.notifications.at(-1).message,/无法验证.*关闭登录窗口重试/);f.ctrl.close();
+});
+
+test('the login dialog stays above its pinned owner and keeps its isolated preferences',()=>{
+ const owner={isDestroyed:()=>false};
+ const f=fixture(undefined,{getParent:()=>owner});f.ctrl.open('phone');
+ assert.equal(f.window.options.parent,owner);
+ assert.equal(f.window.options.webPreferences.preload,undefined);
+ assert.equal(f.window.options.webPreferences.nodeIntegration,false);
+ f.ctrl.close();
 });

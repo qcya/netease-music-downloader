@@ -451,6 +451,23 @@
   select.value=preset?.value||'custom';
  });
 
+ const pin=$('window-pin'),pinPref=$('window-on-top');
+ let pinPending=false;
+ function showPin(value){
+  const enabled=value!==false;
+  pin.setAttribute('aria-pressed',String(enabled));
+  pin.title=enabled?'取消窗口置顶':'窗口置顶';
+  pinPref.checked=enabled;
+  pin.disabled=pinPref.disabled=pinPending;
+ }
+ const changePin=safe(async value=>{
+  if(pinPending||!settings)return;
+  pinPending=true;showPin(value);
+  try{settings.playerAlwaysOnTop=await bridge.setPlayerAlwaysOnTop(value);}
+  finally{pinPending=false;showPin(settings.playerAlwaysOnTop);}
+ });
+ pin.onclick=()=>changePin(pin.getAttribute('aria-pressed')!=='true');
+ pinPref.onchange=()=>changePin(pinPref.checked);
  function showGlass(value=79){
   $('glass-depth').value=value;
   $('glass-value').textContent=value+'%';
@@ -534,7 +551,7 @@
    }
   })().finally(()=>{lyricLockWorker=null;});
  };
- $('settings-button').onclick=safe(async()=>{if(lyricLockWorker)await lyricLockWorker;settings=await bridge.getSettings();showGlass(settings.glassDepth);$('download-dir').value=settings.downloadDir;$('parallel').value=settings.parallelDownloads;$('api-bases').value=settings.apiBases.join('\n');$('desktop-lyrics').checked=settings.desktopLyricsEnabled;setLyricLockDisplay(settings.floatingLyrics.mouseThrough);fillAppearance();showSheet('settings-view');void refreshAccount();});
+ $('settings-button').onclick=safe(async()=>{if(lyricLockWorker)await lyricLockWorker;settings=await bridge.getSettings();showPin(settings.playerAlwaysOnTop);showGlass(settings.glassDepth);$('download-dir').value=settings.downloadDir;$('parallel').value=settings.parallelDownloads;$('api-bases').value=settings.apiBases.join('\n');$('desktop-lyrics').checked=settings.desktopLyricsEnabled;setLyricLockDisplay(settings.floatingLyrics.mouseThrough);fillAppearance();showSheet('settings-view');void refreshAccount();});
  $('account-entry').onclick=()=>{$('settings-button').click();};
  $('settings-button').addEventListener('click',()=>{void safe(async()=>{const startup=await bridge.startupStatus();$('startup-toggle').checked=startup.enabled;$('startup-toggle').disabled=!startup.supported;$('startup-hint').textContent=startup.supported?'启用后开机静默运行；轻按右 Shift 显示或隐藏，空闲时低功耗待命。':'开发版请在打包后设置开机启动。';})();});
  $('startup-toggle').onchange=safe(async()=>{const wanted=$('startup-toggle').checked;try{const result=await bridge.setStartup(wanted);$('startup-toggle').checked=result.enabled;}catch(e){$('startup-toggle').checked=!wanted;throw e;}});
@@ -616,5 +633,5 @@
  audio.onended=()=>{void player.step(1,'ended');};audio.onerror=()=>{if(audio.src){forgetPlaybackAvailability();status('这首歌暂时无法播放，可以重新选择或检测音源。',true);}};
  bridge.onDownloadTask(t=>{tasks.set(t.key||t.id,{...t,time:t.time||Date.now()});$('task-badge').hidden=![...tasks.values()].some(v=>['running','queued'].includes(v.status));if(!$('tasks-view').hidden&&!taskRenderTimer)taskRenderTimer=setTimeout(()=>{taskRenderTimer=null;renderTasks();},150);});
  bridge.onBackendStatus(s=>{if(s.ok===false)status(s.message,true);});bridge.onOpenLyricsSettings(()=>$('settings-button').click());
- safe(async()=>{session=await bridge.loadPlaybackSession();audio.volume=Number.isFinite(session.volume)?Math.max(0,Math.min(1,session.volume)):.75;player.setMode(session.mode);settings=await bridge.getSettings();showGlass(settings.glassDepth);await player.setQuality(settings.playbackQuality||'standard');updateLyricsButton();await refreshLocal();rows=files.map(localRow);const remembered=rows.find(r=>r.file===session.file);if(remembered)await player.play(remembered,rows,{paused:true,resumeTime:session.time});sessionReady=true;const info=await bridge.appInfo();$('build-label').textContent='青春沿岸の音乐播放器 · '+info.version;if(!settings.disclaimerAcceptedVersion)$('welcome').showModal();void refreshAccount();status('');if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));if(!startupInteraction)await window.NeteaseHome?.();})();
+ safe(async()=>{session=await bridge.loadPlaybackSession();audio.volume=Number.isFinite(session.volume)?Math.max(0,Math.min(1,session.volume)):.75;player.setMode(session.mode);settings=await bridge.getSettings();showPin(settings.playerAlwaysOnTop);showGlass(settings.glassDepth);await player.setQuality(settings.playbackQuality||'standard');updateLyricsButton();await refreshLocal();rows=files.map(localRow);const remembered=rows.find(r=>r.file===session.file);if(remembered)await player.play(remembered,rows,{paused:true,resumeTime:session.time});sessionReady=true;const info=await bridge.appInfo();$('build-label').textContent='青春沿岸の音乐播放器 · '+info.version;if(!settings.disclaimerAcceptedVersion)$('welcome').showModal();void refreshAccount();status('');if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));if(!startupInteraction)await window.NeteaseHome?.();})();
 })();
