@@ -41,7 +41,7 @@ function createDesktopOverlay({
  let guard=null,recovery=null,lastFront=null;
  const shown=new WeakSet();
  let minimized=false,pinned,refreshPending=false,settle=null;
- let gesture=null,poll=null,display=null,rect=null,glassHost=null,releaseBlur=null;
+ let gesture=null,poll=null,display=null,rect=null,glassHost=null,loadedGlass=null,releaseBlur=null;
  const alive=w=>w&&!w.isDestroyed();
  const nearest=()=>screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
  function bounds(){
@@ -54,9 +54,9 @@ function createDesktopOverlay({
  function stopRecovery(){clearInterval(recovery);recovery=null;}
  function checkLayer(){
   const w=getWindow();
-  if(!opened||closed||!pinned||!alive(w)){stopGuard();return;}
+  if(!opened||closed||!alive(w)){stopGuard();destroyGlass();return;}
   if(gesture||w.isMinimized?.())return;
-  const desktop=desktopActive();
+  const desktop=pinned&&desktopActive();
   let recovered=false;
   if(desktop){
    // Never expose a host still loading or a deliberately hidden test window.
@@ -65,7 +65,12 @@ function createDesktopOverlay({
     target.showInactive?.();recovered=true;
    }
   }
-  if(!w.isVisible?.())return;
+  if(!w.isVisible?.()){if(alive(glassHost)&&glassHost.isVisible?.())destroyGlass();return;}
+  if(alive(glassHost)&&glassHost.isVisible?.()&&stack.pairOutOfSync(glassHost,w)){
+   if(!placeBehind(glassHost,w))destroyGlass();
+   w.webContents.invalidate?.();
+  }
+  if(!pinned)return;
   const lost=[w,glassHost].some(win=>alive(win)&&win.isVisible?.()&&nativePin(win)===false);
   // The player may have lost focus long before the game or desktop was raised.
   const front=desktop?'desktop':fullscreenOwner(w);
@@ -86,9 +91,10 @@ function createDesktopOverlay({
    const actual=nativePin(target);
    if(actual!==null&&actual!==pinned)writeNativePin(target,pinned);
   }
-  if(alive(glassHost))placeBehind(glassHost,w);
-  if(!pinned)stopGuard();
-  else if(!guard){
+  if(alive(glassHost)&&glassHost.isVisible?.()){
+   if(!w.isVisible?.()||(placeBehind(glassHost,w)===false&&w.getNativeWindowHandle))destroyGlass();
+  }
+  if(!guard){
    guard=setInterval(checkLayer,350);guard.unref?.();
   }
  }
@@ -145,8 +151,21 @@ function createDesktopOverlay({
  }
  function material(enabled){const w=getWindow();if(alive(w))applyGlass(w,{enabled,blur:false});}
  function destroyGlass(){
-  const host=glassHost;glassHost=null;releaseBlur?.();releaseBlur=null;
+  const host=glassHost;glassHost=loadedGlass=null;releaseBlur?.();releaseBlur=null;
   if(alive(host))host.destroy();
+ }
+ function visibilityChanged(visible){
+  if(!visible){destroyGlass();return;}
+  const w=getWindow();
+  if(closed||!opened||!alive(w)||!w.isVisible?.()||w.isMinimized?.())return;
+  w.webContents.invalidate?.();
+  createGlass();revealGlass();syncStack();
+ }
+ function revealGlass(){
+  const front=getWindow(),host=glassHost;
+  if(closed||!opened||!alive(host)||loadedGlass!==host||host.isVisible?.())return;
+  if(!alive(front)||!front.isVisible?.()||front.isMinimized?.()||front.webContents.isCrashed?.())return;
+  host.showInactive();syncStack();front.webContents.invalidate?.();
  }
  function createGlass(){
   if(alive(glassHost))return;
@@ -160,7 +179,7 @@ function createDesktopOverlay({
   try{releaseBlur=attachBlur(host,{theme:getTheme()});}catch{console.warn('Native blur unavailable; retaining the dark translucent surface.');}
   Promise.resolve(host.loadURL('data:text/html,<html style="background:transparent"></html>')).then(()=>{
    if(closed||!opened||glassHost!==host||!alive(host))return;
-   host.showInactive();syncStack();
+   loadedGlass=host;revealGlass();
   }).catch(()=>{if(glassHost===host)destroyGlass();});
  }
  function unfold(){
@@ -176,7 +195,7 @@ function createDesktopOverlay({
    rect=bounds();display=matching(rect,screen.getAllDisplays())||nearest();
    place(w);opened=true;
   }
-  createGlass();publish();material(true);w.show();w.focus();syncStack();onVisibility(true);
+  createGlass();publish();material(true);w.show();w.focus();syncStack();onVisibility(true);w.webContents.invalidate?.();
  }
  // Minimising via the taskbar is distinct from closing to the tray. Leave the
  // foreground HWND to Windows so the same button can restore it in place.
@@ -204,7 +223,7 @@ function createDesktopOverlay({
   stopRecovery();minimized=false;opened=true;requested=true;
   const previous=rect;readFrame(w);
   if(rect!==previous)save({...rect,layoutVersion:3});
-  createGlass();material(true);syncStack();publish();onVisibility(true);
+  createGlass();material(true);syncStack();publish();onVisibility(true);w.webContents.invalidate?.();
  }
  function finishGesture(){
   if(!gesture)return;
@@ -334,7 +353,7 @@ function createDesktopOverlay({
   releaseBlur?.();releaseBlur=null;
   try{releaseBlur=attachBlur(glassHost,{theme});}catch{console.warn('Native blur unavailable; retaining the dark translucent surface.');}
  }
- return {init,unfold,suspend,minimize,restore,blur,collapse:suspend,syncStack,setTheme,setPinned,finishGesture,
+ return {init,unfold,suspend,minimize,restore,visibilityChanged,blur,collapse:suspend,syncStack,setTheme,setPinned,finishGesture,
   toggle(){if(opened||requested)suspend();else unfold();},action,bounds,refresh,
   owns:s=>alive(getWindow())&&getWindow().webContents===s,isVisible:()=>opened,
   close(){closed=true;suspend();if(listening)for(const event of events)screen.removeListener?.(event,refresh);}

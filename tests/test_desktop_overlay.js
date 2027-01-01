@@ -227,3 +227,15 @@ test('pinned panel rechecks a new foreground fullscreen while already blurred, w
  front=0;t.mock.timers.tick(500);front=4;t.mock.timers.tick(500);
  assert.equal(writes.length,2);f.c.close();
 });
+
+test('late blur load while the main HWND is hidden cannot leave a floating rectangle',async()=>{
+ const f=fixture({holdLoad:true});f.c.toggle();f.c.init();const host=f.windows[1];
+ f.main.hide();f.release();await Promise.resolve();
+ assert.ok(!host.visible||host.dead);f.c.close();
+});
+test('an OS hide immediately drops the blur and a show restores it without focus changes',async()=>{
+ const f=fixture();f.c.toggle();f.c.init();await Promise.resolve();const host=f.windows[1];
+ f.main.hide();f.c.visibilityChanged(false);assert.ok(!host.visible||host.dead);
+ f.main.show();f.c.visibilityChanged(true);await Promise.resolve();
+ assert.equal(f.windows.at(-1).visible,true);assert.equal(f.main.visible,true);f.c.close();
+});

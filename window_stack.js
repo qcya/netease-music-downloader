@@ -6,6 +6,7 @@ function windowsApi(){
  if(api)return api;
  const u=require('koffi').load('user32.dll');
  api={
+  next:u.func('uintptr_t __stdcall GetWindow(uintptr_t,uint32_t)'),
   position:u.func('int __stdcall SetWindowPos(uintptr_t,intptr_t,int,int,int,int,uint32_t)'),
   begin:u.func('uintptr_t __stdcall BeginDeferWindowPos(int)'),
   defer:u.func('uintptr_t __stdcall DeferWindowPos(uintptr_t,uintptr_t,uintptr_t,int,int,int,int,uint32_t)'),
@@ -55,6 +56,14 @@ function restoreInactive(w,a=systemApi()){
  if(!a||!w?.getNativeWindowHandle||w.isDestroyed?.()||!w.isMinimized?.())return false;
  a.show(handle(w),4); // SW_SHOWNOACTIVATE restores the last normal placement, leaving focus alone.
  return !w.isMinimized();
+}
+// Check native geometry and order without reordering healthy windows on a timer.
+function pairOutOfSync(back,front,a=systemApi()){
+ if(!a||!back?.getNativeWindowHandle||!front?.getNativeWindowHandle)return false;
+ const player=handle(front),glass=handle(back);
+ if(BigInt(a.next(player,2))!==BigInt(glass))return true; // GW_HWNDNEXT
+ const f=Buffer.alloc(16),b=Buffer.alloc(16);
+ return !!(a.bounds(player,f)&&a.bounds(glass,b)&&!f.equals(b));
 }
 function placeBehind(window,front){
  if(process.platform!=='win32'||!window?.getNativeWindowHandle||!front?.getNativeWindowHandle)return false;
@@ -204,5 +213,5 @@ function beginNativeResize(front,back,grip,readPointer){
   }
  };
 }
-module.exports={placeBehind,moveTogether,beginNativeResize,beginNativeMove,raiseOverFullscreen,fullscreenOwner,
+module.exports={pairOutOfSync,placeBehind,moveTogether,beginNativeResize,beginNativeMove,raiseOverFullscreen,fullscreenOwner,
  nativePin,writeNativePin,desktopActive,restoreInactive,primaryDown};

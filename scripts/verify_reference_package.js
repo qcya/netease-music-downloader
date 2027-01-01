@@ -56,10 +56,11 @@ async function quit(run){await run("setTimeout(()=>musicBridge.windowAction('qui
  await run("document.getElementById('music-audio').pause();document.getElementById('music-audio').currentTime=7;window.NeteaseDesktopHost.setQuality('higher')");await wait(()=>run("document.getElementById('music-audio').paused&&document.getElementById('music-audio').currentTime>=6.8&&window.NeteaseDesktopHost.getQuality().requested==='higher'"),'quality switch lost pause/position');assert.ok(requests.some(r=>r.path==='/song/url/v1'&&r.level==='higher'));checks.push('quality reaches audio API, honest fallback and preserved seek/pause');
  assert.ok(await run("document.querySelector('.player .mu-now-like')?.dataset.likeId==='99000001'&&!document.querySelector('.mu-now-like').disabled"),'paused online track must show its heart');
  await run("document.querySelector('.mu-now-like').click()");
- await wait(()=>run("!document.getElementById('settings-view').hidden"),'guest heart should open login settings');
+ await wait(()=>run("document.querySelector('.mu-now-like').getAttribute('aria-pressed')==='true'"),'guest local heart');
+ assert.ok(await run("musicBridge.localLikes().then(rows=>rows.some(t=>t.id==='99000001'))"));
  assert.equal((await run('musicBridge.accountStatus()')).loggedIn,false);
  await run("document.getElementById('home-button').click()");
- checks.push('playing heart is bound to online ID, guest sees login, no-ID local song is disabled');
+ checks.push('playing heart is bound to online ID, guest saves locally, no-ID local song is disabled');
  await run("document.getElementById('cover').click();document.querySelector('.track-copy').click()");
  assert.ok(await run("!document.querySelector('#open-fullscreen,#choose-background')&&typeof musicBridge.openFullscreen==='undefined'"));
  assert.ok(!(await pages(port)).some(p=>p.url.endsWith('/fullscreen.html')));
@@ -97,6 +98,7 @@ async function quit(run){await run("setTimeout(()=>musicBridge.windowAction('qui
  }finally{overlay.close();}
  await run("document.querySelector('.mu-footer-lyrics').click()");
  await wait(()=>run("musicBridge.floatingLyricsStatus().then(s=>!s.open)"),'desktop lyrics still open');
+ await run('musicBridge.lockFloatingLyrics(true)');
  await run('window.NeteaseViews.downloads()');await wait(()=>run("document.querySelector('.mu-downloads-page .row-play')"),'downloads missing after online playback');await run("[...document.querySelectorAll('.mu-downloads-page .row-play')].find(n=>n.textContent.includes('离线验证')).click()");await wait(()=>run("document.getElementById('music-audio').src.startsWith('file:')&&!document.getElementById('music-audio').paused"),'local playback after stream failed');
  await run("window.NeteaseDesktopHost.setQuality('lossless');document.getElementById('music-audio').volume=.37;document.getElementById('music-audio').currentTime=3;while(window.NeteaseDesktopHost.state().mode!=='reverse')document.getElementById('mode').click();document.getElementById('music-audio').pause()");
  await wait(()=>{const s=JSON.parse(fs.readFileSync(path.join(dir,'playback-session.json'),'utf8'));return s.mode==='reverse'&&s.volume===.37&&s.file==='离线验证.wav'&&s.time>=2.8;},'persistent playback settings not saved');
@@ -118,6 +120,9 @@ async function quit(run){await run("setTimeout(()=>musicBridge.windowAction('qui
  run=await attach();
  await wait(()=>run("document.getElementById('glass-value').textContent==='73%'&&document.querySelector('.panel').style.getPropertyValue('--glass-depth')==='73%'"),'glass depth not restored after app restart');
  checks.push('custom glass depth restored after restart');
+ await wait(()=>run("musicBridge.localLikes().then(rows=>rows.some(t=>t.id==='99000001'))"),'local heart lost after clearing cache and restarting');
+ await wait(()=>run("window.NeteaseDesktopHost.lyricsState().locked && !document.querySelector('.mu-lyric-lock').hidden"),'lyric lock not restored');
+ checks.push('local favorite and lyric lock survived cache cleanup and full restart');
  assert.equal(await run(pinned),'false');assert.equal(await run(pref),false);
  await run("document.getElementById('window-on-top').click()");
  await wait(()=>run("musicBridge.getSettings().then(s=>s.playerAlwaysOnTop===true)"),'settings did not re-enable pin');

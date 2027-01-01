@@ -12,145 +12,95 @@
  const volume=document.querySelector('.volume');document.querySelector('.player').append(volume);
  const seek=document.getElementById('seek'),rail=el('div','seek-rail');seek.before(rail);rail.append(seek);
  let serial=0,current=null,uid=null,accountAvatar='',accountSerial=0,cloudPlaylists=[],accountLoggedIn=false,privateView=false;
- let likedIds=new Set(),recoveryIds=[],likesReady=false,likesError=false,likesPending=null,cloudReady=false,activePlaylist=null,closePlaylistMenu=()=>{};
+ let likedIds=new Set(),localTracks=new Map(),likesReady=false,likesError=false,likesPending=null,cloudReady=false,activePlaylist=null,closePlaylistMenu=()=>{};
  const likeBusy=new Set(),playlistBusy=new Set();
  const request=async(op,args={})=>{try{return await bridge.neteaseRequest(op,args);}catch(error){throw Error(String(error?.message||'网易云请求失败，请稍后重试').replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,''));}};
  const protectedPlaylist=item=>Number(item?.specialType)===5;
  const ownedPlaylist=item=>!!uid&&String(item?.creator?.userId||item?.userId)===uid;
  function syncLikeButton(button){
   const id=button.dataset.likeId,playing=button===playingLike;
-  const liked=likesReady&&likedIds.has(id),loading=accountLoggedIn&&!likesReady&&!likesError;
+  const liked=likesReady&&likedIds.has(id),loading=!likesReady&&!likesError;
   const busy=!!id&&(likeBusy.size>0||loading);
   button.disabled=!id||busy;
-  button.setAttribute('aria-pressed',id&&accountLoggedIn&&!likesReady?'mixed':String(liked));
+  button.setAttribute('aria-pressed',id&&!likesReady?'mixed':String(liked));
   button.setAttribute('aria-busy',String(busy));
   const action=liked?'取消喜欢':'喜欢';
-  button.title=!id?'这首本地歌曲没有网易云编号，无法同步喜欢':
+  button.title=!id?'这首本地歌曲没有可识别的歌曲编号':
    loading?'正在读取喜欢状态':likesError?'重新读取喜欢状态':
-   playing&&!accountLoggedIn?'登录网易云后喜欢当前歌曲':action+(playing?'当前歌曲':'');
+   action+(playing?'当前歌曲':'')+'（仅本机）';
   button.setAttribute('aria-label',button.title);
  }
  function syncLikes(){
   for(const button of sheet.querySelectorAll('[data-like-id]'))syncLikeButton(button);
   syncLikeButton(playingLike);
  }
- const favoritePlaylist=()=>cloudPlaylists.find(item=>protectedPlaylist(item)&&ownedPlaylist(item));
- const validLikedIds=items=>new Set(items.map(value=>String(value?.id??value)).filter(id=>/^\d{1,20}$/.test(id)));
- async function fetchFavoritePlaylist(item){
-  const {playlist}=await request('playlist',{id:item.id,authenticated:true});
-  const tracks=playlist?.trackIds||playlist?.tracks;
-  if(!Array.isArray(tracks))throw Error('网易云未返回喜欢歌单的歌曲列表');
-  const ids=validLikedIds(tracks);
-  if(Number(playlist.trackCount)>ids.size)throw Error('网易云返回的喜欢歌单不完整');
-  return ids;
+ const localItem={id:'local-likes',name:'我喜欢的音乐'};
+ function acceptLocal(rows){
+  localTracks=new Map(rows.map(t=>[String(t.id),t]));
+  likedIds=new Set(localTracks.keys());likesError=false;likesReady=true;
+  syncLikes();
  }
- async function fetchLikedIds(user,item){
-  // Membership comes from the signed-in account. An empty response can be a real removal.
-  try{
-   const data=await request('likes',{uid:user}),list=data.ids||data.data?.ids;
-   if(Array.isArray(list)){
-    const ids=validLikedIds(list);
-    if(!list.length||ids.size)return {ids};
-   }
-  }catch{}
-  if(item)return {ids:await fetchFavoritePlaylist(item)};
-  throw Error('网易云暂时无法确认喜欢列表');
- }
- async function saveLikedSnapshot(user,ids,confirmedId){
-  try{return await bridge.likedSnapshot?.(user,{ids:[...ids],confirmedId})||[];}
-  catch{return [];}
- }
- function readLikes(generation=accountSerial,user=uid){
-  if(!user||!accountLoggedIn)return Promise.resolve(false);
+ function readLikes(){
   if(likesPending)return likesPending;
-  if(likeBusy.size)return Promise.resolve(likesReady);
+  if(likesReady)return Promise.resolve(true);
   likesError=false;syncLikes();
-  likesPending=fetchLikedIds(user,favoritePlaylist()).then(async ({ids})=>{
-   if(generation!==accountSerial)return false;
-   const saved=await saveLikedSnapshot(user,ids);
-   if(generation!==accountSerial)return false;
-   recoveryIds=saved.filter(id=>!ids.has(id));likedIds=ids;likesReady=true;return true;
-  }).catch(async ()=>{
-   const saved=await bridge.likedSnapshot?.(user).catch(()=>[])||[];
-   if(generation===accountSerial){recoveryIds=saved;likedIds=new Set();likesReady=false;likesError=true;host.status('喜欢列表读取失败，请重试。',true);}
-   return false;
-  }).finally(()=>{
-   if(generation===accountSerial){likesPending=null;syncLikes();}
-  });
+  likesPending=bridge.localLikes().then(rows=>{acceptLocal(rows);return true;})
+   .catch(()=>{likesError=true;host.status('本机喜欢列表读取失败，请检查资料目录',true);return false;})
+   .finally(()=>{likesPending=null;syncLikes();});
   return likesPending;
  }
  async function toggleLike(track,desired){
-  if(!accountLoggedIn){account.click();return;}
-  const generation=accountSerial,user=uid,id=String(track.id);
-  if(!user||likeBusy.size){host.status('正在同步喜欢列表，请稍后再试');return;}
-  // Capture the action shown at click time, before a focus refresh can finish.
-  // A retry of unknown membership only reveals the current state.
-  const wanted=desired??(likesReady?!likedIds.has(id):undefined);
-  if(likesPending)await likesPending;
-  if(generation!==accountSerial)return;
-  if(!likesReady&&!await readLikes(generation,user))return;
-  if(generation!==accountSerial||likeBusy.size||wanted===undefined)return;
-  if(likedIds.has(id)===wanted){host.status(wanted?'已在我喜欢的音乐中':'已取消喜欢');return;}
-  const item=favoritePlaylist();
+  const id=String(track.id);
+  if(likeBusy.size||!await readLikes()||likeBusy.size)return;
+  const wanted=desired??!likedIds.has(id);
+  if(likedIds.has(id)===wanted)return;
   likeBusy.add(id);syncLikes();
   try{
-   let failure;
-   try{await request('like',{id,like:wanted});}catch(error){failure=error;}
-   // A reply can be lost after a successful write. Only repeat reads.
-   for(const delay of (failure?[0]:[0,250,600,900])){
-    if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
-    if(generation!==accountSerial)return;
-    let confirmed;
-    try{confirmed=(await fetchLikedIds(user,item)).ids;}catch{continue;}
-    if(generation!==accountSerial)return;
-    if(confirmed.has(id)!==wanted)continue;
-    const saved=await saveLikedSnapshot(user,confirmed,id);
-    if(generation!==accountSerial)return;
-    likedIds=confirmed;recoveryIds=saved;likesReady=true;
-    host.status(wanted?'已加入我喜欢的音乐':'已取消喜欢');
-    if(activePlaylist?.liked&&!sheet.hidden)await playlist(activePlaylist.item,0,true,true);
-    return;
+   const rows=await bridge.localLikes({track:{id,name:track.name,artists:track.artists,
+    cover_url:track.cover_url,duration_seconds:track.duration_seconds},liked:wanted});
+   acceptLocal(rows);
+   host.status(wanted?'已加入本机喜欢的音乐':'已取消喜欢');
+   if(activePlaylist?.liked&&!sheet.hidden)await playlist(localItem);
+  }catch{host.status('本机收藏未能保存，请检查磁盘空间和目录权限',true);}
+  finally{likeBusy.delete(id);syncLikes();}
+ }
+ // Older versions retained only IDs. Fetch display metadata once, never remote membership.
+ async function fillMissing(ids,token){
+  try{
+   const {songs:details}=await request('songDetail',{ids});
+   const rows=(details||[]).filter(s=>s.name&&ids.includes(String(s.id))).map(song);
+   if(!rows.length)return;
+   const saved=await bridge.localLikes({details:rows});
+   for(const t of saved)if(localTracks.has(t.id)&&!localTracks.get(t.id).name)localTracks.set(t.id,t);
+   if(token!==serial)return;
+   for(const row of sheet.querySelectorAll('.track-row')){
+    const id=row.dataset.key?.split(':')[1],t=localTracks.get(id);
+    if(!t?.name||!ids.includes(id))continue;
+    const info=row.querySelector('.row-info');
+    info.children[0].textContent=t.name;info.children[1].textContent=t.artists;
+    row.querySelector('.row-play').title=[t.name,t.artists].filter(Boolean).join(' · ');
+    row.querySelector('img').src=image(t.cover_url).src;
+    const seconds=Math.floor(t.duration_seconds);
+    row.querySelector('.mu-track-duration').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
    }
-   throw failure||Error('网易云尚未确认喜欢状态，稍后可重新打开歌单查看。');
-  }catch(e){if(generation===accountSerial)throw e;}
-  finally{if(generation===accountSerial){likeBusy.delete(id);syncLikes();}}
+  }catch{/* Keep the saved IDs usable offline. */}
  }
- let refreshTimer;
- async function refreshLikes(){
-  if(!uid||!accountLoggedIn||likeBusy.size||likesPending)return;
-  const generation=accountSerial,previous=likedIds,page=activePlaylist,wasReady=likesReady;
-  await readLikes();
-  if(generation!==accountSerial||!page?.liked||page!==activePlaylist||sheet.hidden)return;
-  if(wasReady!==likesReady||previous.size!==likedIds.size||[...previous].some(id=>!likedIds.has(id))){
-   await run(()=>playlist(page.item,0,true,true))();
-  }
- }
- function scheduleRefresh(){
-  clearTimeout(refreshTimer);
-  refreshTimer=setTimeout(refreshLikes,180);
- }
- window.addEventListener?.('focus',scheduleRefresh);
- bridge.onOverlayVisibility?.(({visible})=>{if(visible)scheduleRefresh();});
- window.setInterval?.(()=>{
-  if(!document.hidden&&!sheet.hidden&&!document.body.classList.contains('power-idle'))void refreshLikes();
- },60000);
  function syncPlaylistButton(){
-  const state=activePlaylist;if(!state||!state.button.isConnected)return;const {item,detail,button}=state,metadata={...item,...detail},owned=ownedPlaylist(metadata),special=protectedPlaylist(metadata);
+  const state=activePlaylist;if(!state||state.liked||!state.button.isConnected)return;const {item,detail,button}=state,metadata={...item,...detail},owned=ownedPlaylist(metadata),special=protectedPlaylist(metadata);
   state.subscribed=accountLoggedIn&&(cloudPlaylists.some(p=>String(p.id)===String(item.id))||state.generation===accountSerial&&detail.subscribed===true);
   button.textContent=owned?(special?'我喜欢的音乐':'删除歌单'):state.subscribed?'已添加':'添加歌单';button.disabled=playlistBusy.has(String(item.id))||owned&&special||accountLoggedIn&&!uid;
   button.setAttribute('aria-busy',String(playlistBusy.has(String(item.id))));if(owned)button.removeAttribute('aria-pressed');else button.setAttribute('aria-pressed',String(state.subscribed));
   button.title=owned?(special?'用歌曲旁的爱心管理喜欢的音乐':'删除自己创建的云歌单'):state.subscribed?'点击取消添加':'添加到我的网易云歌单';
  }
- const favoriteAvatar=item=>accountAvatar||item?.creator?.avatarUrl||item?.coverImgUrl||item?.picUrl;
+ const favoriteAvatar=()=>accountAvatar||'';
  function renderCloudPlaylists(){
   cloudHeading.append(addCloud);
   cloudList.replaceChildren();
-  const favorites=cloudPlaylists.find(item=>protectedPlaylist(item)&&ownedPlaylist(item));
-  for(const item of cloudPlaylists){const button=action('',async()=>{selectNav(button);return playlist(item,0,true);});button.dataset.cloudId=String(item.id);const name=item===favorites?'我喜欢的音乐':item.name||'未命名歌单';button.append(image(item===favorites?favoriteAvatar(item):item.coverImgUrl||item.picUrl),el('span','',name));button.title=name;button.classList.toggle('active',String(activePlaylist?.item.id)===String(item.id));button.oncontextmenu=e=>{e.preventDefault();showPlaylistMenu(item,e.clientX,e.clientY);};
-   if(item===favorites){const row=el('div','mu-cloud-row');row.append(button,addCloud);cloudList.append(row);}
-   else cloudList.append(button);
+  const regular=cloudPlaylists.filter(item=>!(protectedPlaylist(item)&&ownedPlaylist(item)));
+  for(const item of regular){const button=action('',async()=>{selectNav(button);return playlist(item,0,true);});button.dataset.cloudId=String(item.id);const name=item.name||'未命名歌单';button.append(image(item.coverImgUrl||item.picUrl),el('span','',name));button.title=name;button.classList.toggle('active',String(activePlaylist?.item.id)===String(item.id));button.oncontextmenu=e=>{e.preventDefault();showPlaylistMenu(item,e.clientX,e.clientY);};
+   cloudList.append(button);
   }
-  if(!cloudPlaylists.length)cloudList.append(el('p','mu-cloud-hint','暂无网易云歌单'));syncPlaylistButton();
+  if(!regular.length)cloudList.append(el('p','mu-cloud-hint','暂无网易云歌单'));syncPlaylistButton();
  }
  function confirmDelete(item){return new Promise(resolve=>{const d=el('dialog','mu-tools-dialog mu-delete-playlist');d.append(el('h2','','删除歌单'),el('p','','确定从网易云账号删除“'+(item.name||'这个歌单')+'”吗？歌曲和本地下载会保留。'));const buttons=el('div','mu-confirm-actions'),cancel=el('button','','取消'),confirm=el('button','','删除歌单');cancel.type=confirm.type='button';cancel.dataset.cancel='';confirm.dataset.confirm='';cancel.onclick=()=>d.close();confirm.onclick=()=>d.close('delete');buttons.append(cancel,confirm);d.append(buttons);d.addEventListener('close',()=>{const yes=d.returnValue==='delete';d.remove();resolve(yes);},{once:true});document.body.append(d);d.showModal();});}
  async function changeCollection(item,wanted,{fromMenu=false,detail=null}={}){
@@ -173,7 +123,7 @@
   const outside=e=>{if(!menu.contains(e.target))closePlaylistMenu();};const escape=e=>{if(e.key==='Escape')closePlaylistMenu();};closePlaylistMenu=()=>{menu.remove();document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',escape);closePlaylistMenu=()=>{};};document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',escape);button.focus();
  }
  bridge.onDownloadTask?.(task=>{for(const b of document.querySelectorAll('[data-download-id]'))if(b.disabled&&b.dataset.downloadId===String(task.id)&&b.dataset.quality===task.quality){const p=Number(task.progress?.percent);b.textContent=task.status==='queued'?'排队中':task.status==='running'&&Number.isFinite(p)?Math.round(Math.max(0,Math.min(100,p)))+'%':task.status==='running'?'下载中':b.textContent;}});
- const song=s=>({id:String(s.id),name:s.name||'未命名歌曲',artists:(s.ar||s.artists||[]).map(x=>x.name).join(' / '),cover_url:s.al?.picUrl||s.album?.picUrl||'',duration_seconds:(s.dt||s.duration||0)/1000});
+ const song=s=>s.localLike?{...localTracks.get(String(s.id)),name:localTracks.get(String(s.id))?.name||('歌曲 '+s.id)}:({id:String(s.id),name:s.name||'未命名歌曲',artists:(s.ar||s.artists||[]).map(x=>x.name).join(' / '),cover_url:s.al?.picUrl||s.album?.picUrl||'',duration_seconds:(s.dt||s.duration||0)/1000});
  const run=fn=>async()=>{let token=serial;try{const pending=fn();token=serial;await pending;}catch(e){if(token!==serial)return;host.status(e.message,true);const p=el('p','netease-error',e.message);sheet.append(p);}};
  function selectNav(button){
   for(const item of tabs.querySelectorAll('.mu-navigation-scroll button')){
@@ -202,7 +152,7 @@
  const playingLike=heartButton('mu-now-like',async()=>{
   const id=playingLike.dataset.likeId;
   if(!id||id!==String(host.state().track?.id))return;
-  try{await toggleLike({id});}catch(error){host.status(error.message,true);}
+  try{await toggleLike({...host.state().track,id});}catch(error){host.status(error.message,true);}
  });
  document.querySelector('.hero').append(playingLike);
  function syncPlayingTrack(track){
@@ -306,13 +256,13 @@
   });
  }
  homeButton.onclick=run(home);window.NeteaseHome=run(home);
- async function playlist(item,offset=0,accountPrivate=false,reuse=false){
+ async function playlist(item,offset=0,accountPrivate=false){
   current=()=>playlist(item,offset,accountPrivate);const token=begin(item.name||'网易云歌单',false,accountPrivate);
-  const liked=accountPrivate&&protectedPlaylist(item)&&ownedPlaylist(item);
+  const liked=item===localItem;
   let detail=item;
   if(liked){
-   if(!(reuse?likesReady:await readLikes())&&!recoveryIds.length){
-    if(ready(token)){message('暂时无法读取喜欢的音乐。');sheet.append(action('重新读取',()=>playlist(item,offset,true)));}
+   if(!await readLikes()){
+    if(ready(token)){message('本机喜欢列表读取失败。');sheet.append(action('重新读取',()=>playlist(item)));}
     return;
    }
   }else{
@@ -324,26 +274,17 @@
   const ids=liked?[...likedIds]:(detail.trackIds||[]).map(x=>x.id);
   const first=liked?[]:detail.tracks||[],total=liked?ids.length:Number(detail.trackCount)||ids.length||first.length;
   sheet.querySelector('.sheet-heading h2').textContent='';
-  const title=el('div','mu-playlist-hero');title.append(image(liked?favoriteAvatar(item):detail.coverImgUrl||item.picUrl||item.coverImgUrl));if(liked)title.classList.add('mu-favorites-hero');const copy=el('div','mu-playlist-heading'),heading=el('h2','',liked?'我喜欢的音乐':detail.name||item.name||'网易云歌单');heading.title=heading.textContent;copy.append(heading,el('p','mu-playlist-meta',liked&&!likesReady?'暂时无法连接网易云':total+' 首歌曲'),el('p','mu-playlist-creator',detail.creator?.nickname||item.creator?.nickname||'网易云音乐'));
+  const title=el('div','mu-playlist-hero');title.append(image(liked?favoriteAvatar(item):detail.coverImgUrl||item.picUrl||item.coverImgUrl));if(liked)title.classList.add('mu-favorites-hero');const copy=el('div','mu-playlist-heading'),heading=el('h2','',liked?'我喜欢的音乐':detail.name||item.name||'网易云歌单');heading.title=heading.textContent;copy.append(heading,el('p','mu-playlist-meta',total+' 首歌曲'),el('p','mu-playlist-creator',liked?'仅保存在本机':detail.creator?.nickname||item.creator?.nickname||'网易云音乐'));
   const actions=el('div','mu-playlist-actions'),playAll=action('播放歌单',()=>play(0)),generation=accountSerial;
   const add=action('添加歌单',()=>{if(!accountLoggedIn){account.click();return;}return changeCollection(item,!activePlaylist?.subscribed,{detail});});add.classList.add('mu-subscribe-button');activePlaylist={item,detail,button:add,generation,liked};
-  playAll.disabled=true;actions.append(playAll,add);copy.append(actions);title.append(copy);sheet.append(title);syncPlaylistButton();
-  async function page(start,limit=30){const selected=ids.slice(start,start+limit);if(!selected.length)return first.slice(start,start+limit);const out=await request('songDetail',{ids:selected});const by=new Map((out.songs||[]).map(s=>[String(s.id),s]));return selected.map(id=>by.get(String(id))).filter(Boolean);}
-  if(liked&&!ids.length&&recoveryIds.length){
-   const previous=el('details','mu-previous-likes'),list=el('div','netease-tracks');
-   previous.append(el('summary','mu-likes-recovery','本机上次记录 · '+recoveryIds.length+' 首（未计入云端）'),list);
-   sheet.append(previous);
-   const saved=[...recoveryIds];
-   async function more(start){
-    const data=await request('songDetail',{ids:saved.slice(start,start+30)});
-    if(token!==serial)return;
-    songs(data.songs||[],{container:list,showPlayAll:false});
-    if(start+30<saved.length){
-     const next=action('查看更多',async()=>{next.remove();await more(start+30);});list.append(next);
-    }
+  playAll.disabled=true;actions.append(playAll);if(!liked)actions.append(add);copy.append(actions);title.append(copy);sheet.append(title);syncPlaylistButton();
+  async function page(start,limit=30){const selected=ids.slice(start,start+limit);if(liked){
+    const missing=selected.filter(id=>!localTracks.get(id)?.name);
+    if(missing.length)void fillMissing(missing,token);
+    return selected.map(id=>({id,localLike:true}));
    }
-   await more(0);return;
-  }
+   if(!selected.length)return first.slice(start,start+limit);const out=await request('songDetail',{ids:selected});const by=new Map((out.songs||[]).map(s=>[String(s.id),s]));return selected.map(id=>by.get(String(id))).filter(Boolean);}
+  if(liked&&!ids.length){message('点击歌曲旁的爱心，收藏到本机。');return;}
   const batch=await page(offset);if(token!==serial)return;
   const play=async index=>{const initial=batch.map(song).map(s=>({...s,key:'online:'+s.id}));const queue=window.MusicDiscoveryQueue.createDiscoveryQueue({initialOffset:offset,initialRows:initial,selectedKey:initial[index].key,selectedRow:initial[index],fetchPage:async({offset:start,limit})=>({tracks:(await page(start,limit)).map(song).map(s=>({...s,key:'online:'+s.id})),total,complete:true})});return host.play(batch.map(song),index,{extendQueue:async context=>{const expanded=await queue.extend(context.direction);return context.isCurrent()&&context.updateQueue(expanded);}});};
   playAll.disabled=!batch.length;const list=songs(batch,{play,showPlayAll:false});let loading=false,nextOffset=offset+30;
@@ -364,6 +305,12 @@
   const list=el('div','netease-tracks');toolbar.prepend(action('播放全部',()=>host.playRow(tracks[0],tracks)));
   tracks.forEach((track,index)=>{const row=el('article','track-row'),button=el('button','row-play');row.dataset.key=track.key;button.title=[track.name,track.artists].filter(Boolean).join(' · ');row.classList.toggle('current',host.state().track?.key===track.key);const info=el('span','row-info');info.append(el('strong','',track.name),el('small','',track.artists||'本地音乐'));const cover=image(track.cover_url);cover.classList.add('local-cover');cover.dataset.file=track.file;button.append(el('span','row-number',String(index+1)),cover,info);const play=run(()=>host.playRow(track,tracks));button.onclick=play;button.ondblclick=play;row.append(button);if(/^\d{1,20}$/.test(track.id))row.append(favoriteButton(track));const seconds=Math.floor(track.duration_seconds||0);const time=el('span','mu-track-duration',seconds>0?String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0'):'—');time.dataset.localDuration=track.file;row.append(time);list.append(row);});sheet.append(list);syncLikes();
  }
+ const localSection=el('div','mu-local-section');localSection.id='mu-local-section';
+ const localButton=action('',()=>{selectNav(localButton);return playlist(localItem);});
+ localButton.className='mu-local-likes';localButton.title='我喜欢的音乐 · 仅保存在本机';
+ function renderLocal(){localButton.replaceChildren(image(favoriteAvatar()),el('span','','我喜欢的音乐'));}
+ renderLocal();localSection.append(localButton);nav.append(localSection);
+ void readLikes();
  const cloudList=el('div','mu-cloud-playlists');cloudList.id='mu-cloud-playlists';
  const cloudHeading=el('div','mu-nav-heading mu-cloud-heading');cloudHeading.id='mu-cloud-heading';
  cloudHeading.append(el('span','','我的网易云歌单'));
@@ -391,26 +338,20 @@
  function guest(){const login=action('登录后显示网易云歌单',()=>account.click());login.className='mu-cloud-login';cloudList.append(login);}
  async function refreshAccount(value){
   cloudHeading.append(addCloud);
-  const token=++accountSerial;uid=null;cloudPlaylists=[];accountLoggedIn=!!value?.loggedIn;accountAvatar=accountLoggedIn?value.avatarUrl||'':'';likedIds=new Set();recoveryIds=[];likesReady=false;likesError=false;likesPending=null;cloudReady=false;addCloud.disabled=accountLoggedIn;likeBusy.clear();playlistBusy.clear();cloudList.replaceChildren();syncLikes();syncPlaylistButton();
+  const token=++accountSerial;uid=null;cloudPlaylists=[];accountLoggedIn=!!value?.loggedIn;accountAvatar=accountLoggedIn?value.avatarUrl||'':'';renderLocal();cloudReady=false;addCloud.disabled=accountLoggedIn;playlistBusy.clear();cloudList.replaceChildren();syncLikes();syncPlaylistButton();
   if(!accountLoggedIn){guest();return;}
   cloudList.append(el('p','mu-cloud-hint','正在读取云歌单…'));
   try{
    let id=value.userId;if(!id){const profile=await request('profile');if(token!==accountSerial)return;id=profile.profile?.userId;accountAvatar=accountAvatar||profile.profile?.avatarUrl||'';}if(!id)throw Error('无法读取网易云用户编号');uid=String(id);
    const collected=[];for(let offset=0;offset<3000;offset+=100){const data=await request('userPlaylists',{uid,offset,limit:100});if(token!==accountSerial)return;const page=data.playlist||data.playlists||[];collected.push(...page);if(!data.more||!page.length)break;}
-   if(token!==accountSerial)return;cloudPlaylists=collected;cloudReady=true;addCloud.disabled=false;renderCloudPlaylists();void readLikes(token,uid);
-  }catch(e){if(token!==accountSerial)return;cloudList.replaceChildren(el('p','mu-cloud-hint',e.message));cloudList.append(action('重新读取',()=>refreshAccount(value)));void readLikes(token,uid);}
+   if(token!==accountSerial)return;cloudPlaylists=collected;cloudReady=true;addCloud.disabled=false;renderCloudPlaylists();
+  }catch(e){if(token!==accountSerial)return;cloudList.replaceChildren(el('p','mu-cloud-hint',e.message));cloudList.append(action('重新读取',()=>refreshAccount(value)));}
  }
  async function chooseCloudPlaylist(track){
   if(!accountLoggedIn){account.click();return;}
   const generation=accountSerial,user=uid,writable=cloudPlaylists.filter(p=>String(p.creator?.userId||p.userId)===user&&!protectedPlaylist(p));
   const dialog=el('dialog','mu-tools-dialog mu-cloud-picker');dialog.append(el('h2','','加入网易云歌单'),el('p','','选择歌单后加入：'+track.name));
-  const favorite=el('button','mu-cloud-choice');favorite.type='button';favorite.dataset.favorite='';
-  favorite.append(image(favoriteAvatar(favoritePlaylist())),el('span','','我喜欢的音乐'));
-  favorite.onclick=run(async()=>{
-   if(generation!==accountSerial){dialog.close();return;}
-   dialog.close();await toggleLike(track,true);
-  });
-  dialog.append(favorite);
+  if(!writable.length)dialog.append(el('p','','暂无可添加的歌单，请先在侧栏新建网易云歌单。'));
   for(const item of writable){const button=el('button','mu-cloud-choice');button.type='button';button.append(image(item.coverImgUrl||item.picUrl),el('span','',item.name||'未命名歌单'));button.onclick=async()=>{if(generation!==accountSerial||!accountLoggedIn){dialog.close();return;}for(const b of dialog.querySelectorAll('button'))b.disabled=true;try{await request('playlistTracks',{id:item.id,ids:[track.id],remove:false});if(generation===accountSerial)host.status('已加入网易云歌单 · '+item.name);dialog.close();}catch(e){host.status(e.message,true);for(const b of dialog.querySelectorAll('button'))b.disabled=false;}};dialog.append(button);}
   const cancel=el('form','');cancel.method='dialog';cancel.append(el('button','','取消'));dialog.append(cancel);dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
  }

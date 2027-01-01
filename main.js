@@ -693,6 +693,9 @@ function createWindow() {
   }
   win.on?.('focus',()=>{floatingLyrics.setMainFocused(true);topPanel.syncStack();});
   win.on?.('blur',()=>{topPanel.blur();floatingLyrics.setMainFocused(false);});
+  win.on?.('hide',()=>topPanel.visibilityChanged(false));
+  win.on?.('show',()=>topPanel.visibilityChanged(true));
+  win.webContents.on('render-process-gone',()=>topPanel.visibilityChanged(false));
   win.on?.('minimize',()=>topPanel.minimize());
   win.on?.('restore',()=>topPanel.restore());
   win.webContents.on('will-navigate', event=>event.preventDefault());
@@ -836,23 +839,17 @@ app.whenReady().then(() => {
   ipcMain.handle('app:info',(_e)=>{assertMainSender(_e);return {version:require('./package.json').version,...readJSON(path.join(__dirname,'build-info.json'),{commit:'development'})}});
   ipcMain.handle('app:paths',event=>{assertMainSender(event);return {root:portableStorage.root,data:portableStorage.userData,cache:portableStorage.cache,playlists:portableStorage.playlists,downloads:config().downloadDir};});
   ipcMain.handle('account:status',async event=>{assertMainSender(event);const state=neteaseAccount.status();return state.state==='unverified'?neteaseAccount.refreshStatus():state});
-  ipcMain.handle('account:liked-snapshot',(event,uid,update)=>{
-    assertMainSender(event);
-    const account=neteaseAccount?.status();
-    if(!account?.loggedIn||!/^\d{1,20}$/.test(uid)||String(account.userId)!==uid)throw Error('网易云账号已切换');
-    const file=portableStorage.playlistFile('liked-snapshots.json');
-    const snapshots=readJSON(file,{});
-    const clean=ids=>[...new Set((Array.isArray(ids)?ids:[]).filter(value=>typeof value==='string'&&/^\d{1,20}$/.test(value)))].slice(0,10000);
-    const key='uid:'+uid,old=snapshots[key]||{};
-    if(!update)return clean([...clean(old.ids),...clean(old.recovery)]);
-    const ids=clean(update.ids),cloud=new Set(ids),confirmedId=String(update.confirmedId||'');
-    const recovery=clean([...clean(old.recovery),...(!ids.length?clean(old.ids):[])])
-      .filter(id=>!cloud.has(id)&&id!==confirmedId);
-    delete snapshots[key];snapshots[key]={ids,recovery};
-    writeJSONAtomic(file,Object.fromEntries(Object.entries(snapshots).slice(-8)));
-    return recovery;
+  const localLikes=require('./local_likes').createLocalLikes({
+    read:()=>readJSON(portableStorage.playlistFile('local-likes.json'),null),
+    write:rows=>writeJSONAtomic(portableStorage.playlistFile('local-likes.json'),rows),
+    legacy:()=>readJSON(portableStorage.playlistFile('liked-snapshots.json'),{}),
+    user:()=>neteaseAccount?.status()?.userId
   });
-  ipcMain.handle('netease:request',async(event,operation,args)=>{assertMainSender(event);if(!neteaseService)throw Error('网易云运行环境缺失，请使用完整构建');try{return await neteaseService.request(operation,args);}catch(error){if(neteaseService.operations?.includes(operation))logger.warn('netease_request_failed',operation);throw error;}});
+  ipcMain.handle('library:likes',(event,change)=>{
+    assertMainSender(event);
+    return change==null?localLikes.list():localLikes.update(change);
+  });
+  ipcMain.handle('netease:request',async(event,operation,args)=>{assertMainSender(event);if(operation==='like'||operation==='likes')throw Error('我喜欢的音乐仅保存在本机');if(!neteaseService)throw Error('网易云运行环境缺失，请使用完整构建');try{return await neteaseService.request(operation,args);}catch(error){if(neteaseService.operations?.includes(operation))logger.warn('netease_request_failed',operation);throw error;}});
   ipcMain.handle('account:web-login',(event,mode)=>{assertMainSender(event);if(!['qq','phone'].includes(mode))throw Error('请选择登录方式');if(!officialLogin.isOpen()||officialLogin.mode?.()!==mode)neteaseAccount.cancel();return officialLogin.open(mode)});
   ipcMain.handle('account:begin',async event=>{assertMainSender(event);officialLogin.close();const result=await neteaseAccount.startQr();return {...result,expiresIn:Math.max(0,Math.ceil((result.expiresAt-Date.now())/1000))}});
   ipcMain.handle('account:poll',async event=>{assertMainSender(event);const result=await neteaseAccount.pollQr();return {...result,state:result.status==='logged-in'?'authenticated':result.status}});

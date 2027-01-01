@@ -1,6 +1,6 @@
 # 开发与验证
 
-当前版本 3.2.3。右 Shift 和右上角叉号隐藏主窗口及其任务栏按钮，系统托盘保留打开和退出入口。音频始终由主播放器的 audio 元素持有。未播放且隐藏时不加载模型。后台启动提示关闭后，释放提示窗口的渲染器。
+当前版本 3.2.4。右 Shift 和右上角叉号隐藏主窗口及其任务栏按钮，系统托盘保留打开和退出入口。音频始终由主播放器的 audio 元素持有。未播放且隐藏时不加载模型。后台启动提示关闭后，释放提示窗口的渲染器。
 
 ## 架构
 
@@ -9,7 +9,7 @@
 - `player_theme.js` 限制玻璃深浅的范围。渲染器实时预览，完成调整后独立保存，其他设置写入会保留这一项。
 - `native_glass.js` 关闭系统外框；`native_blur.js` 与 `native/neutral_composition.cpp` 提供独立无染色模糊。圆角共用 `app/window-shape.js`，前景保持完整不透明。
 - `app/panel.*`、`app/restored-player.*`、`app/netease-hub.js` 是主页、网易云歌单、设置和本地下载界面；`app/player-controls.js` 管理播放按钮和粉色音量进度。
-- 底栏红心由 app/netease-hub.js 监听 music:state。仅在播放曲目编号或空闲状态变化时更新按钮，与列表共用喜欢集合、写入锁及账号校验。编号可由本地封面查询补全，不以曲名猜测。进度事件不触发网络请求。
+- 底栏红心由 app/netease-hub.js 监听 music:state。仅在播放曲目编号或空闲状态变化时更新按钮，与列表共用本机喜欢集合及写入锁。主进程通过 local_likes.js 原子保存，空数组表示已主动清空。普通云歌单使用单独的账号接口。编号可由本地封面查询补全，不以曲名猜测。进度事件不触发网络请求。
 - `app/floating-lyrics.*`、`app/word-lyrics.js` 按当前播放时间高亮字词，`floating_window.js` 隔离各次窗口加载。旧全屏模块只用于历史回归，不打进发行包。
 - `lyric_alignment.js` 调度离线对齐；`lyric_model/align.py` 以实际音频对齐已有歌词。优先 YRC，失败保留原始歌词，不均分字数冒充识别。
 - `netease_service.js`、`muonium_api_client.js` 和 `upstream/muonium/` 提供网易云调用。Node/JVM 共用 endpoints.json 白名单，账号凭据留在主进程。

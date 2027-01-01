@@ -139,16 +139,17 @@ dialog :focus-visible,.mu-playlist-menu :focus-visible {
 .mu-nav-icon {display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;}
 .mu-nav-icon svg {width:18px;height:18px;}
 .mu-cloud-heading {display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0;}
-.panel.mu-restored #mu-cloud-heading {
- margin:14px 5px 4px;padding:12px 0 1px 5px;border-top:1px solid var(--hairline);
-}
+.panel.mu-restored #mu-local-section {margin-top:14px;padding-top:10px;border-top:1px solid var(--hairline);}
+.panel.mu-restored .tabs .mu-navigation-scroll button.mu-local-likes {font-size:12px;gap:9px;padding:0 8px;}
+.mu-local-likes>img {width:24px;height:24px;object-fit:cover;flex:none;border-radius:50%;}
+.mu-local-likes>span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+.panel.mu-restored #mu-cloud-heading {margin:8px 5px 4px;padding:0 0 1px 5px;}
 .panel.mu-restored #mu-cloud-heading>span,.panel.mu-restored .mu-cloud-hint {
  font-size:12px;line-height:1.5;color:var(--soft)!important;
 }
 .mu-cloud-heading>span,.mu-cloud-playlists button>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .mu-restored .mu-cloud-hint {margin:9px;}
-.mu-cloud-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;min-width:0;}
-.mu-restored .tabs .mu-navigation-scroll button.mu-cloud-create {
+.panel.mu-restored .tabs .mu-navigation-scroll #mu-cloud-heading button.mu-cloud-create {flex:0 0 26px;
  width:26px;height:26px;display:grid;place-items:center;padding:0;margin:0;border-radius:7px;
 }
 .mu-cloud-create svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;}
@@ -465,7 +466,7 @@ dialog :focus-visible,.mu-playlist-menu :focus-visible {
 .panel.mu-restored .sheet :is(label,.hint,p) {font-size:13px;line-height:1.55;}
 .panel.mu-restored .sheet .hint {font-size:12px;color:var(--soft)!important;}
 .panel.mu-restored .sheet h3 {font-size:15px;margin:16px 0 9px;font-weight:600;}
-.panel.mu-restored :is(.netease-loading,.empty,.mu-likes-recovery) {color:var(--soft)!important;}
+.panel.mu-restored :is(.netease-loading,.empty) {color:var(--soft)!important;}
 .panel.mu-restored .sheet :is(input:not([type=checkbox],[type=range]),textarea,select),
 dialog :is(input:not([type=checkbox],[type=range]),select) {
  margin-top:4px;padding:8px 10px;min-width:0;min-height:34px;border:1px solid #ffffff24;
@@ -546,10 +547,7 @@ body .mu-tools-dialog .mu-quality-choices button {text-align:left;padding:8px 13
  .panel.mu-restored .netease-card:hover img {transform:none;}
 }
 
-.panel.mu-restored :is(.mu-cloud-row button,.mu-favorites-hero,.mu-cloud-choice[data-favorite])>img {border-radius:50%;object-fit:cover;}
-.panel.mu-restored .mu-previous-likes {min-height:0;overflow-y:auto;margin-block:12px;}
-.panel.mu-restored .mu-previous-likes summary {font-size:14px;padding-block:10px;cursor:pointer;}
-.panel.mu-restored .mu-previous-likes .netease-tracks {overflow:visible;}
+.panel.mu-restored .mu-favorites-hero>img {border-radius:50%;object-fit:cover;}
 
 body .mu-download-quality {width:min(384px,calc(100% - 40px));}
 .mu-download-quality :is(h2,.mu-download-name) {margin:0 0 6px;}
