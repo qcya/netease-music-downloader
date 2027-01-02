@@ -95,7 +95,7 @@ const previewSourceCache=new Map();
 const previewSourcePending=new Map();
 const lyricsPending=new Map();
 let neteaseAccount=null,neteaseApiClient=null,officialLogin=null,accountRevision=0,muoniumApi=null,neteaseService=null;
-const onlineMedia=createOnlineMedia({getRichLyrics:async id=>{if(config().apiBases.length||process.env.MUSIC_DOWNLOADER_TEST_DISABLE_ORIGINAL==='1')return null;return (await muoniumApi.invoke('lyricNew',[Number(id)])).body;},getBases:()=>effectiveMusicApis(config().apiBases),fetchImpl:(url,options)=>net.fetch(url,options),metingFetchImpl:(url,options)=>globalThis.fetch(url,options),getAuthState:()=>({enabled:!!neteaseAccount?.status().loggedIn,revision:accountRevision}),authLookup:(id,level)=>neteaseAccount.songUrl(id,level)});
+const onlineMedia=createOnlineMedia({getRichLyrics:async id=>{if(config().apiBases.length||process.env.MUSIC_DOWNLOADER_TEST_DISABLE_ORIGINAL==='1')return null;return (await muoniumApi.invoke('lyricNew',[Number(id)])).body;},getBases:()=>effectiveMusicApis(config().apiBases),fetchImpl:(url,options)=>net.fetch(url,options),metingFetchImpl:(url,options)=>globalThis.fetch(url,options),getAuthState:()=>({enabled:!!neteaseAccount?.status().loggedIn,revision:accountRevision}),authLookup:(id,level)=>neteaseAccount.songUrl(id,level),confirmLookup:(id,level)=>neteaseAccount.songUrl(id,level,true)});
 let playbackResolveVersion=0;
 const lyricAlignment=require('./lyric_alignment').createLyricAlignment({getCacheDir:()=>portableStorage.cache,getRuntimeDir:()=>resources('backend','lyric-aligner'),resolveAudio:async(source,signal)=>{
  if(source?.localFile)return availableLocalTrack(source.localFile);
@@ -672,7 +672,13 @@ async function beginStream(id,options){
   if(revision!==playbackResolveVersion)throw Error('已切换歌曲');
   const local=files.find(row=>!row.conflict&&new RegExp('\\['+sid+'\\]\\.[^.]+$').test(row.name));
   if(local){onlineMedia.stop();return {ok:true,id:sid,url:localAudioUrl(availableLocalTrack(local.name)),fromLocal:true,localFile:local.name,streaming:false,previewOnly:false};}
-  return onlineMedia.open(sid,{allowTrial:options?.allowTrial===true,quality:normalizeQuality(options?.quality||config().playbackQuality)});
+  // Wait for the existing sign-in check when play races startup or reconnect.
+  const account=neteaseAccount?.status();
+  if(account?.savedCredential&&account.state==='unverified'){
+    await neteaseAccount.refreshStatus();
+    if(revision!==playbackResolveVersion)throw Error('已切换歌曲');
+  }
+  return onlineMedia.open(sid,{expectedSeconds:Number(options?.expectedSeconds)||0,confirmOnly:options?.confirmOnly===true,quality:normalizeQuality(options?.quality||config().playbackQuality)});
 }
 
 function createWindow() {

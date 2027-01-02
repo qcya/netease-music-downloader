@@ -104,18 +104,18 @@ function createNeteaseAccount({api,safeStorage,file,now=Date.now,onChange=()=>{}
   generation++;clearQr();try{fs.unlinkSync(file)}catch(e){if(e.code!=='ENOENT')throw Error('无法删除本机登录信息');}
   cookie='';clearProfile();loadError='';authState='signed-out';notifyChange();return status();
  }
- async function songUrl(id,level='standard'){
+ async function songUrl(id,level='standard',confirmOnly=false){
   const sid=String(id);if(!/^\d{1,20}$/.test(sid)||!levels.has(level))throw Error('歌曲请求参数无效');
   if(!cookie||authState==='expired')throw Error('请先登录网易云账号');if(authState==='unverified')throw Error('暂时无法验证登录状态，请检查网络');const token=generation,session=cookie;
   try{
    // Omit unblock/source/proxy/realIP: the user receives only their own rights.
-   const result=await api.song_url_v1({id:sid,level,cookie:session});if(token!==generation||cookie!==session)throw Error();
+   const result=await api[confirmOnly?'confirm_song_url':'song_url_v1']({id:sid,level,cookie:session});if(token!==generation||cookie!==session)throw Error();
    const body=result?.body;
    // Only explicit account-level authorization failures justify rechecking
    // login. A per-song -110 response does not mean the account has expired.
    if([301,401,403].includes(Number(body?.code))){await refreshStatus();throw Error();}
    if(!body||!Array.isArray(body.data))throw Error();
-   const rows=body.data.slice(0,1).map(row=>({id:row.id,url:row.url,br:row.br,level:row.level,expi:row.expi,code:row.code,freeTrialInfo:row.freeTrialInfo,trialInfo:row.trialInfo,freeTrialPrivilege:row.freeTrialPrivilege}));
+   const rows=body.data.slice(0,1).map(row=>({id:row.id,url:row.url,time:row.time,br:row.br,level:row.level,expi:row.expi,code:row.code,freeTrialInfo:row.freeTrialInfo,trialInfo:row.trialInfo,freeTrialPrivilege:row.freeTrialPrivilege}));
    return {code:body.code,data:rows};
   }catch{throw Error('登录账号的音源查询暂时不可用');}
  }

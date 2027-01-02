@@ -1,4 +1,5 @@
 'use strict';
+const {isTruncated}=require('./app/playback_navigation');
 const QUALITY_LEVELS=['standard','higher','exhigh','lossless','hires'];
 function normalizeQuality(value='standard'){
   if(!QUALITY_LEVELS.includes(value))throw Error('无效音质');return value;
@@ -14,20 +15,21 @@ function qualityMetadata(row,requestedQuality){
   return {requestedQuality,actualQuality,lossless,bitrate,format:type||null,qualityFallback:actualQuality!==requestedQuality};
 }
 // Short-lived metadata only. Never fetches, buffers or saves audio bytes.
-function createSourceAvailability({json, getBases, trusted, now=Date.now, getAuthState=()=>({enabled:false,revision:0}), authLookup=null}) {
+function createSourceAvailability({json, getBases, trusted, now=Date.now, getAuthState=()=>({enabled:false,revision:0}), authLookup=null,confirmLookup=null}) {
   const cache=new Map(),pending=new Map();
   const validID=value=>{const id=String(value);if(!/^\d{1,20}$/.test(id))throw Error('无效歌曲 ID');return id;};
   function context(){const bases=getBases(),auth=getAuthState();return {bases,auth,key:JSON.stringify([bases,!!auth?.enabled,auth?.revision||0])};}
   function remember(key,row){
     cache.set(key,row);while(cache.size>256)cache.delete(cache.keys().next().value);return row;
   }
-  async function lookup(ids,ctx,signal,extended=false,quality='standard'){
+  async function lookup(ids,ctx,signal,extended=false,quality='standard',expectedSeconds=0,confirmOnly=false){
     const result=new Map(ids.map(id=>[id,{id,state:'unknown',reason:'音源检测失败，可重试',checkedAt:now()}]));
     function apply(id,row){
       if(!row)return;
       let url=row.url;
       if(typeof url==='string'&&url.startsWith('http://')){try{if(/(^|\.)music\.126\.net$/.test(new URL(url).hostname))url=url.replace(/^http:/,'https:');}catch{url=null;}}
-      const trial=!!row.freeTrialInfo||!!row.trialInfo||row.freeTrialPrivilege?.resConsumable===true&&row.freeTrialPrivilege?.userConsumable===false;
+      if(row.code!=null&&Number(row.code)!==200)url=null;
+      const trial=!!row.freeTrialInfo||!!row.trialInfo||isTruncated(Number(row.time)/1000,expectedSeconds)||row.freeTrialPrivilege?.resConsumable===true&&row.freeTrialPrivilege?.userConsumable===false;
       const available=!trial&&trusted(url),trialAvailable=trial&&trusted(url),segment=row.freeTrialInfo||row.trialInfo;
       const span=segment?Number(segment.end)-Number(segment.start):0;
       const trialSeconds=Number.isFinite(span)&&span>0?Math.min(600,span<=600?span:span/1000):0;
@@ -38,13 +40,33 @@ function createSourceAvailability({json, getBases, trusted, now=Date.now, getAut
       if(trialAvailable)Object.assign(result.get(id),{trialAvailable:true,trialUrl:url,trialSeconds});
       Object.assign(result.get(id),metadata);
     }
-    const levels=quality==='standard'?(extended?QUALITY_LEVELS:['standard']):[quality,...QUALITY_LEVELS.slice(0,QUALITY_LEVELS.indexOf(quality)).reverse()];
+    async function accountRow(method,id,level){
+      if(signal?.aborted)throw Error('已切换歌曲');
+      if(context().key!==ctx.key)throw Error('账号状态已变化，请重试');
+      try{
+        const data=await method(id,level,signal);
+        if(data?.code&&data.code!==200||!Array.isArray(data?.data))return;
+        apply(id,data.data.find(x=>x&&String(x.id)===id));
+      }catch(e){if(signal?.aborted)throw e;}
+    }
+    // At most one additional signed-in check per play. No fan-out on card probes.
+    let confirmed=false;
+    const levels=confirmOnly?[quality]:quality==='standard'?(extended?QUALITY_LEVELS:['standard']):[quality,...QUALITY_LEVELS.slice(0,QUALITY_LEVELS.indexOf(quality)).reverse()];
     for(const [index,level] of levels.entries()){
      const satisfied=id=>result.get(id).state==='available'&&(quality==='standard'||index>0||result.get(id).actualQuality===quality);
      if(ctx.auth?.enabled&&typeof authLookup==='function'){
-      let cursor=0;const workers=Array.from({length:Math.min(3,ids.length)},async()=>{while(cursor<ids.length){const id=ids[cursor++];if(satisfied(id))continue;if(signal?.aborted)throw Error('已切换歌曲');try{const data=await authLookup(id,level,signal);if(data?.code&&data.code!==200||!Array.isArray(data?.data))continue;apply(id,data.data.find(x=>x&&String(x.id)===id));}catch(e){if(signal?.aborted)throw e;}}});
+      let cursor=0;const workers=Array.from({length:Math.min(3,ids.length)},async()=>{
+        while(cursor<ids.length){
+          const id=ids[cursor++];if(satisfied(id))continue;
+          if(!confirmOnly)await accountRow(authLookup,id,level);
+          if(!confirmed&&extended&&ids.length===1&&confirmLookup&&(confirmOnly||result.get(id).trialAvailable)){
+            confirmed=true;await accountRow(confirmLookup,id,level);
+          }
+        }
+      });
       await Promise.all(workers);if(context().key!==ctx.key)throw Error('账号状态已变化，请重试');
      }
+     if(confirmOnly)break;
      const endpoints=ctx.bases.map(b=>b.replace(/\/$/,'')+'/song/url/v1?id='+ids.join(',')+'&level='+level);
      if(level==='standard')endpoints.push('https://music.163.com/api/song/enhance/player/url?ids='+encodeURIComponent('['+ids.join(',')+']')+'&br=128000');
      for(const endpoint of endpoints){
@@ -84,7 +106,9 @@ function createSourceAvailability({json, getBases, trusted, now=Date.now, getAut
     return unique.map(id=>found.get(id));
   }
   return {
-    async resolve(id,signal,{quality='standard'}={}){return (await get([id],{signal,force:true,quality}))[0];},
+    async resolve(id,signal,{quality='standard',expectedSeconds=0,confirmOnly=false}={}){
+      return (await lookup([validID(id)],context(),signal,true,normalizeQuality(quality),expectedSeconds,confirmOnly))[0];
+    },
     async check(ids,options){return (await get(ids,options)).map(({id,state,reason,checkedAt,trialAvailable,trialSeconds})=>({id,state,reason,checkedAt,...(trialAvailable?{trialAvailable,trialSeconds}:{})}));},
     clear(){cache.clear();}
   };

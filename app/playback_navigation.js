@@ -39,7 +39,11 @@
    q.index=q.unplayed.length?q.unplayed.pop():q.index;
    return q;
  }
- const api=Object.freeze({MODES,createQueue,step,normalizeMode});
+ // Compare against this recording's catalogue length, never a fixed minimum.
+ function isTruncated(actual,expected){
+   return Number.isFinite(actual)&&actual>0&&Number.isFinite(expected)&&expected-actual>Math.max(5,expected*.08);
+ }
+ const api=Object.freeze({MODES,createQueue,step,normalizeMode,isTruncated});
  if(typeof module==='object'&&module.exports)module.exports=api;
  if(root)root.MusicPlaybackNavigation=api;
 })(typeof window!=='undefined'?window:null);

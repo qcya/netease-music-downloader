@@ -1,6 +1,8 @@
 # 青春沿岸の音乐播放器
 
-适用于 Windows 的桌面播放器。当前版本 **3.2.4** · [Windows x64 下载](https://github.com/qcya/netease-music-downloader/releases/latest)。这是一个独立开发的第三方客户端。
+适用于 Windows 的桌面播放器。当前版本 **3.2.5** · [Windows x64 下载](https://github.com/qcya/netease-music-downloader/releases/latest)。这是一个独立开发的第三方客户端。
+
+在线点歌和切歌时，播放器会检查试听标记，并在曲目时长已知时核对实际音频时长。遇到片段时，使用当前已登录的网易云账号复核。若仍然没有完整音源，手动选择会提示并允许重试，连续播放会跳过。原本就很短的曲目按自身时长判断。可播放范围取决于服务实际授权。
 
 ## Agent 技能与歌曲下载
 

@@ -7,7 +7,22 @@
   let serial=0,navigation=0,track=null,queue=nav.createQueue([]),catalog=new Map(),busy=false,error='',mode='sequence',playOptions={},queueExtender=null;
   const state=()=>({track,queue,rows:queue.tracks.map(k=>catalog.get(k)).filter(Boolean),busy,error,mode,quality,requestedQuality:quality,actualQuality:track?.actualQuality||null,playing:!audio.paused&&!audio.ended,time:audio.currentTime||0,duration:Number.isFinite(audio.duration)?audio.duration:0,volume:audio.volume});
   const emit=()=>onState(state());
+  let cancelProbe=null;
+  function measuredDuration(){
+   return new Promise(resolve=>{
+    const finish=value=>{
+     clearTimeout(timer);cancelProbe=null;
+     audio.removeEventListener('loadedmetadata',ready);audio.removeEventListener('error',failed);
+     resolve(value);
+    };
+    const ready=()=>finish(audio.duration),failed=()=>finish(0);
+    const timer=setTimeout(failed,12000);
+    cancelProbe=failed;
+    audio.addEventListener('loadedmetadata',ready);audio.addEventListener('error',failed);
+   });
+  }
   async function play(item,pool=null,options={}){
+   if(item)cancelProbe?.();
    if(!item)return false;if(options.navigationToken===undefined)navigation++;const token=++serial;playOptions=options;busy=true;error='';audio.pause();audio.removeAttribute('src');audio.load();track=item;catalog.set(item.key,item);
    if(pool){queueExtender=typeof options.extendQueue==='function'?options.extendQueue:null;pool.forEach(s=>catalog.set(s.key,s));queue=nav.createQueue(pool.map(s=>s.key),Math.max(0,pool.findIndex(s=>s.key===item.key)),mode);}
    else if(!queue.tracks.includes(item.key)){queue=nav.createQueue([item.key],0,mode);if(options.navigationToken===undefined)queueExtender=null;}
@@ -16,8 +31,23 @@
     // Local files must never wait for an account/network IPC to settle.
     if(item.local)void Promise.resolve().then(()=>bridge.stopOnlinePlayback()).catch(()=>{});
     else {await bridge.stopOnlinePlayback();if(token!==serial)return false;}
-    const source=item.local?await bridge.playLocal(item.file):await bridge.streamAudio(item.id,{allowTrial:options.allowTrial===true,quality});
-    if(token!==serial)return false;
+    const expectedSeconds=Number(item.duration_seconds)||Number(item.dt)/1000||0;
+    let source;
+    for(const confirmOnly of [false,true]){
+     source=item.local?await bridge.playLocal(item.file):await bridge.streamAudio(item.id,{quality,expectedSeconds,confirmOnly});
+     if(token!==serial)return false;
+     if(source.previewOnly)throw Error('仅取得试听片段，未播放。可点播放重试。');
+     const measure=source.streaming&&!source.fromLocal&&!item.local&&expectedSeconds>0;
+     const pending=measure?measuredDuration():null;
+     audio.src=source.url;audio.load();
+     if(!pending)break;
+     const actual=await pending;
+     if(token!==serial)return false;
+     if(!actual)throw Error('无法读取音频时长，请重新播放。');
+     if(!nav.isTruncated(actual,expectedSeconds))break;
+     audio.removeAttribute('src');audio.load();
+     if(confirmOnly)throw Error('取得的音频不完整，已停止播放片段。可点播放重试。');
+    }
     const latest=catalog.get(item.key)||item;
     // Catalog rows can contain a previous playback source. Reset transport facts
     // before applying the new source so local shortcuts and network streams do
@@ -26,10 +56,17 @@
     track={...latest,...sourceDefaults,...source,id:source.id||latest.id||item.id,name:latest.name,artists:latest.artists,key:item.key,local:item.local,file:item.file};
     if(item.local&&latest.cover_url)track.cover_url=latest.cover_url;
     catalog.set(item.key,track);
-    if(Number.isFinite(options.resumeTime)&&options.resumeTime>0)audio.addEventListener('loadedmetadata',()=>{if(token===serial&&Number.isFinite(audio.duration))audio.currentTime=Math.min(options.resumeTime,Math.max(0,audio.duration-.1));},{once:true});
-    audio.src=source.url;audio.load();onTrack(track,token);if(!options.paused)await audio.play();
+    if(Number.isFinite(options.resumeTime)&&options.resumeTime>0){
+     const resume=()=>{if(token===serial&&Number.isFinite(audio.duration))audio.currentTime=Math.min(options.resumeTime,Math.max(0,audio.duration-.1));};
+     if(audio.readyState>=1)resume();else audio.addEventListener('loadedmetadata',resume,{once:true});
+    }
+    onTrack(track,token);if(!options.paused)await audio.play();
     if(token!==serial)return false;busy=false;emit();return true;
-   }catch(e){if(token===serial){busy=false;error=e.message||String(e);emit();}return false;}
+   }catch(e){if(token===serial){
+    cancelProbe?.();audio.pause();audio.removeAttribute('src');audio.load();
+    if(!item.local)void bridge.stopOnlinePlayback().catch(()=>{});
+    busy=false;error=(e.message||String(e)).replace(/^Error invoking remote method 'music:stream': Error: /,'');emit();
+   }return false;}
   }
   async function step(direction=1,reason='manual'){
    const token=++navigation,seen=new Set(),extended=new Set();
@@ -48,12 +85,12 @@
     }
     const next=nav.step(queue,direction,Math.random,reason);if(!next||navigation!==token)return false;queue=next;
     const key=queue.tracks[queue.index];if(seen.has(key)){if(queue.mode==='shuffle'&&seen.size<queue.tracks.length&&queue.unplayed.length)continue;return false;}seen.add(key);
-    if(await play(catalog.get(key),null,{allowTrial:true,navigationToken:token}))return true;
+    if(await play(catalog.get(key),null,{navigationToken:token}))return true;
     if(navigation!==token)return false;
    }
    return false;
   }
-  async function toggle(){if(busy)return;if(!audio.src||audio.error||error){if(track)return play(track,null,{allowTrial:true});return;}if(audio.paused){try{await audio.play();}catch(e){error=e.message;}}else audio.pause();emit();}
+  async function toggle(){if(busy)return;if(!audio.src||audio.error||error){if(track)return play(track);return;}if(audio.paused){try{await audio.play();}catch(e){error=e.message;}}else audio.pause();emit();}
   async function setQuality(level){
    if(!qualities.includes(level))throw Error('无效音质');
    if(level===quality)return true;quality=level;
@@ -101,10 +138,10 @@
   function removeLocal(file){
    const key='local:'+file,wasCurrent=track?.key===key||track?.fromLocal&&track.localFile===file;catalog.delete(key);
    for(const [entryKey,item] of catalog)if(item?.fromLocal&&item.localFile===file)catalog.set(entryKey,{...item,fromLocal:false,localFile:null,url:null});
-   if(wasCurrent){serial++;navigation++;busy=false;error='';audio.pause();audio.removeAttribute('src');audio.load();track=null;}
+   if(wasCurrent){cancelProbe?.();serial++;navigation++;busy=false;error='';audio.pause();audio.removeAttribute('src');audio.load();track=null;}
    const remaining=queue.tracks.filter(k=>k!==key);queue=nav.createQueue(remaining,Math.max(0,remaining.indexOf(track?.key)),mode);emit();
   }
-  return {state,play,step,toggle,setMode,setQuality,changeQuality:setQuality,renameLocal,updateQueue,updateLocalArtwork,removeLocal,emit,serial:()=>serial,stop(){serial++;navigation++;busy=false;error='';audio.pause();emit();void bridge.stopOnlinePlayback().catch(()=>{});}};
+  return {state,play,step,toggle,setMode,setQuality,changeQuality:setQuality,renameLocal,updateQueue,updateLocalArtwork,removeLocal,emit,serial:()=>serial,stop(){cancelProbe?.();serial++;navigation++;busy=false;error='';audio.pause();emit();void bridge.stopOnlinePlayback().catch(()=>{});}};
  }
  const api={createPlayer};if(typeof module==='object'&&module.exports)module.exports=api;if(root)root.OrbitPlayer=api;
 })(typeof window!=='undefined'?window:null);

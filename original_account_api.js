@@ -2,7 +2,7 @@
 // Preserve the original NetEase method contracts; fallback only on transport or
 // incompatible responses, never pretend an unavailable song became authorized.
 function createOriginalAccountApi({getOriginal,fallback}){
- return Object.fromEntries(['login_qr_key','login_qr_create','login_qr_check','login_status','song_url_v1'].map(command=>[command,async args=>{
+ const api=Object.fromEntries(['login_qr_key','login_qr_create','login_qr_check','login_status','song_url_v1'].map(command=>[command,async args=>{
   const original=getOriginal();if(!original||command==='login_qr_create')return fallback(command,args);
   try{
    let r;
@@ -20,5 +20,8 @@ function createOriginalAccountApi({getOriginal,fallback}){
    if(!Array.isArray(r.body?.data))throw Error();return r;
   }catch{return fallback(command,args);}
  }]));
+ // Independent transport, identical account, track and quality. No public credentials.
+ api.confirm_song_url=args=>fallback('song_url_v1',args);
+ return api;
 }
 module.exports={createOriginalAccountApi};

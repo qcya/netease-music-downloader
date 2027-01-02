@@ -12,7 +12,7 @@ const server=http.createServer((req,res)=>{
  if(u.pathname==='/search')return json({code:200,result:{songs:[song],songCount:1}});
  if(u.pathname==='/song/detail')return json({code:200,songs:[song]});
  if(u.pathname==='/playlist/track/all')return json({code:200,total:1,songs:Number(u.searchParams.get('offset')||0)===0?[song]:[]});
- if(u.pathname==='/song/url/v1'||u.pathname==='/song/url')return json({code:200,data:[{id:song.id,url:base+'/test.wav',level:'standard',br:128000,freeTrialInfo:trial?{start:0,end:30}:null}]});
+ if(u.pathname==='/song/url/v1'||u.pathname==='/song/url')return json({code:200,data:[{id:song.id,url:base+'/test.wav',level:'standard',br:128000,freeTrialInfo:trial&&u.searchParams.get('level')==='standard'?{start:0,end:8}:null}]});
  if(u.pathname==='/lyric/new'||u.pathname==='/lyric')return json({code:200,lrc:{lyric:'[00:00]测试音乐\n[00:05]继续航行'}});
  if(u.pathname==='/test.wav'){
   const m=/bytes=(\d+)-(\d*)/.exec(req.headers.range||''),start=m?Number(m[1]):0,end=m&&m[2]?Math.min(Number(m[2]),wav.length-1):wav.length-1;
