@@ -863,6 +863,13 @@ app.whenReady().then(() => {
   ipcMain.handle('account:logout',event=>{assertMainSender(event);officialLogin.close();return neteaseAccount.logout()});
   ipcMain.handle('account:import-cookie',async(event,value)=>{assertMainSender(event);if(typeof value!=='string'||value.length>16384)throw Error('Cookie 内容无效');officialLogin.close();return neteaseAccount.importWebCookie(value);});
   ipcMain.handle('app:release-page',async(_e)=>{assertMainSender(_e);await shell.openExternal('https://github.com/qcya/netease-music-downloader/releases/latest');return true});
+  ipcMain.handle('music:recommendations',async(event,candidates)=>{
+    assertMainSender(event);
+    if(!Array.isArray(candidates)||!candidates.length||candidates.length>12)throw Error('推荐候选数量无效');
+    const ids=songIds(candidates.map(row=>row.id));
+    if(ids.length!==candidates.length)throw Error('推荐候选重复');
+    return onlineMedia.recommendations(ids.map((id,i)=>({id,seconds:Number(candidates[i].seconds)})),config().playbackQuality);
+  });
   ipcMain.handle('music:availability',async(_e,ids,options)=>{
     assertMainSender(_e);if(!Array.isArray(ids)||ids.length>40)throw Error('每次最多检测 40 首歌曲');
     if(!ids.length)return [];const requested=songIds(ids),files=await libraryRoots.files(),local=new Set(files.filter(f=>!f.conflict).map(f=>/\[(\d+)\]\.[^.]+$/.exec(f.name)?.[1]).filter(Boolean));

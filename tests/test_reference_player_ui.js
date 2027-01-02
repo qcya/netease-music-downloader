@@ -23,7 +23,8 @@ function setup(respond,initialStatus=async()=>({loggedIn:false})){const panel=ne
    if(host.changeLikes)return host.changeLikes(change);
    if(change?.track){const t=change.track;if(change.liked)local.set(t.id,t);else local.delete(t.id);}
    return [...local.values()];
- },neteaseRequest:async(op,args)=>{calls.push([op,args]);return respond(op,args);},accountStatus:initialStatus,onAccountStatus:cb=>{changed=cb;},panelAction(){}};
+ },checkRecommendations:async rows=>host.checkRows?host.checkRows(rows):rows.map(t=>t.id),
+ neteaseRequest:async(op,args)=>{calls.push([op,args]);return respond(op,args);},accountStatus:initialStatus,onAccountStatus:cb=>{changed=cb;},panelAction(){}};
  const host={state:()=>({track}),cover:u=>u||'../assets/avatar.png',status(){},show(){},play:(...args)=>{play=args;},download:async()=>({ok:true}),next(){}};
  const document={addEventListener:(name,fn)=>{listeners[name]=fn;},createElement:t=>new Element(t),body,getElementById:id=>id==='account-entry'?account:id==='seek'?seek:body.querySelectorAll('#'+id)[0],querySelector:s=>({'.panel':panel,'.tabs':tabs,'.volume':volume,'.player':player}[s]||body.querySelector(s))};
  const context={window:{NeteaseDesktopHost:host,musicBridge:bridge},document,console,Promise,Set,Map,Error,String,Number,Math,Date,setTimeout,clearTimeout};vm.runInNewContext(source,context);const cloud=tabs.querySelector('.mu-cloud-playlists');return {host,cloud,calls,local,setTrack,change:v=>changed(v),body,sheet:panel.querySelector('.netease-hub'),views:context.window.NeteaseViews,get play(){return play;}};
@@ -50,8 +51,38 @@ test('downloaded rows preserve local objects and remain playable through account
 test('empty downloads explains folder placement without requesting login or network',async()=>{
  const ui=setup(()=>{throw Error('No network expected');});ui.host.downloadedTracks=async()=>[];ui.host.openDownloads=()=>{};await flush();await ui.views.downloads();assert.match(ui.sheet.querySelector('.empty').textContent,/将音乐放入下载目录/);assert.equal(ui.calls.length,0);
 });
+test('unconfirmed daily songs never flash, approved IDs alone are rendered and queued',async()=>{
+ let release;
+ const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:{data:[
+  {id:1,name:'only a trial',dt:178000,freeTrialInfo:{start:0,end:27}},
+  {id:2,name:'short response',dt:160000},{id:3,name:'full',dt:159000}
+ ]});
+ ui.host.checkRows=rows=>new Promise(r=>{assert.equal(rows.length,2);release=r;});
+ await flush();ui.change({loggedIn:true,userId:'7'});await flush();
+ const page=ui.views.open('私人 FM');await flush();
+ assert.equal(ui.sheet.querySelector('.track-row'),null);
+ release(['3']);await page;
+ assert.equal(ui.sheet.querySelectorAll('.track-row').length,1);
+ await ui.sheet.querySelector('.row-play').click();assert.deepEqual(Array.from(ui.play[0],s=>s.id),['3']);
+});
+test('an entire unavailable batch fails closed and still offers refresh',async()=>{
+ const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:{data:[{id:9,name:'unknown',dt:150000}]});
+ ui.host.checkRows=async()=>{throw Error('offline')};
+ await flush();ui.change({loggedIn:true,userId:'7'});await flush();await ui.views.open('私人 FM');
+ assert.equal(ui.sheet.querySelector('.track-row'),null);
+ assert.equal(ui.sheet.querySelector('.mu-daily-actions').children[0].disabled,true);
+ assert.equal(ui.sheet.querySelector('.mu-daily-actions').children[1].textContent,'换一批');
+});
+test('an old recommendation approval cannot populate the page after logout',async()=>{
+ let release;
+ const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:{data:[{id:9,name:'old',dt:150000}]});
+ ui.host.checkRows=()=>new Promise(r=>{release=r;});
+ await flush();ui.change({loggedIn:true,userId:'7'});await flush();const page=ui.views.open('私人 FM');await flush();
+ ui.change({loggedIn:false});release(['9']);await page;await flush();
+ assert.equal(ui.sheet.querySelector('.track-row'),null);
+});
 test('official FM fills twelve unique recommendations, extends the playback queue and discards extension after logout',async()=>{
- let page=0;const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:op==='fm'?{data:[{id:page||1,name:'Duplicate'},...Array.from({length:2},()=>({id:++page,name:'FM '+page}))]}:{});await flush();ui.change({loggedIn:true,userId:'7'});await flush();await ui.views.open('私人 FM');await ui.sheet.querySelector('.row-play').click();assert.deepEqual(Array.from(ui.play[0],s=>s.id),Array.from({length:12},(_,i)=>String(i+1)));const extend=ui.play[2].extendQueue;let queued=null;await extend({direction:1,isCurrent:()=>true,updateQueue:pool=>{queued=pool;return true;}});assert.deepEqual(Array.from(queued,s=>s.id),Array.from({length:24},(_,i)=>String(i+1)));assert.equal(queued[1].key,'online:2');ui.change({loggedIn:false});const calls=ui.calls.length;assert.equal(await extend({direction:1,isCurrent:()=>true,updateQueue:()=>{throw Error('Must not update');}}),false);assert.equal(ui.calls.length,calls);
+ let page=0;const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:op==='fm'?{data:[{id:page||1,name:'Duplicate',dt:120000},...Array.from({length:2},()=>({id:++page,name:'FM '+page,dt:120000}))]}:{});await flush();ui.change({loggedIn:true,userId:'7'});await flush();await ui.views.open('私人 FM');await ui.sheet.querySelector('.row-play').click();assert.deepEqual(Array.from(ui.play[0],s=>s.id),Array.from({length:12},(_,i)=>String(i+1)));const extend=ui.play[2].extendQueue;let queued=null;await extend({direction:1,isCurrent:()=>true,updateQueue:pool=>{queued=pool;return true;}});assert.deepEqual(Array.from(queued,s=>s.id),Array.from({length:24},(_,i)=>String(i+1)));assert.equal(queued[1].key,'online:2');ui.change({loggedIn:false});const calls=ui.calls.length;assert.equal(await extend({direction:1,isCurrent:()=>true,updateQueue:()=>{throw Error('Must not update');}}),false);assert.equal(ui.calls.length,calls);
 });
 test('account notification does not strand a pending public home',async()=>{
  const releases=[];const ui=setup(op=>['popular','personalized'].includes(op)?new Promise(r=>releases.push(r)):{playlist:[]});await flush();const opening=ui.views.home();assert.ok(ui.sheet.querySelector('.netease-loading'));ui.change({loggedIn:false});for(const release of releases)release({playlists:[list('public','99')]});await opening;assert.equal(ui.sheet.querySelector('.netease-loading'),null);assert.equal(ui.sheet.querySelectorAll('.netease-card').length,1);
@@ -60,7 +91,7 @@ test('account notification preserves a pending public playlist',async()=>{
  let release;const ui=setup(op=>op==='popular'?{playlists:[list('public','99')]}:op==='personalized'?{result:[]}:op==='playlist'?new Promise(r=>{release=r;}):{playlist:[]});await flush();await ui.views.home();const opening=ui.sheet.querySelector('.netease-card').click();await flush();ui.change({loggedIn:true,userId:'7'});release({playlist:{name:'公开歌单',tracks:[{id:9,name:'公开歌曲'}],trackCount:1}});await opening;assert.equal(ui.sheet.querySelector('.netease-loading'),null);assert.equal(ui.sheet.querySelectorAll('.track-row').length,1);
 });
 test('current FM refreshes on login/account switch/logout and rejects old account songs',async()=>{
- let release,owner='1';const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:op==='fm'&&owner==='1'?new Promise(r=>{release=r;}):{data:[{id:2,name:'账号二的FM'}]});ui.host.show=()=>{ui.sheet.hidden=false;};await flush();await ui.views.open('私人 FM');assert.match(ui.sheet.querySelector('.empty').textContent,/登录/);ui.change({loggedIn:true,userId:'1'});await flush();assert.ok(release,'login must start official FM');owner='2';ui.change({loggedIn:true,userId:'2'});await flush();assert.equal(ui.sheet.querySelectorAll('.track-row').length,1);assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:2');release({data:[{id:1,name:'旧账号的FM'}]});await flush();assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:2');ui.change({loggedIn:false});await flush();assert.equal(ui.sheet.querySelectorAll('.track-row').length,0);assert.equal(ui.sheet.querySelector('.netease-loading'),null);assert.match(ui.sheet.querySelector('.empty').textContent,/登录/);
+ let release,owner='1';const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:op==='fm'&&owner==='1'?new Promise(r=>{release=r;}):{data:[{id:2,name:'账号二的FM',dt:120000}]});ui.host.show=()=>{ui.sheet.hidden=false;};await flush();await ui.views.open('私人 FM');assert.match(ui.sheet.querySelector('.empty').textContent,/登录/);ui.change({loggedIn:true,userId:'1'});await flush();assert.ok(release,'login must start official FM');owner='2';ui.change({loggedIn:true,userId:'2'});await flush();assert.equal(ui.sheet.querySelectorAll('.track-row').length,1);assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:2');release({data:[{id:1,name:'旧账号的FM',dt:120000}]});await flush();assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:2');ui.change({loggedIn:false});await flush();assert.equal(ui.sheet.querySelectorAll('.track-row').length,0);assert.equal(ui.sheet.querySelector('.netease-loading'),null);assert.match(ui.sheet.querySelector('.empty').textContent,/登录/);
 });
 test('background FM logout refreshes its content without stealing the visible settings page',async()=>{
  const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:{data:[{id:7,name:'私人歌曲'}]});let reveals=0;ui.host.show=()=>{reveals++;ui.sheet.hidden=false;};await flush();ui.change({loggedIn:true,userId:'7'});await flush();await ui.views.open('私人 FM');const count=reveals;ui.sheet.hidden=true;ui.change({loggedIn:false});await flush();assert.equal(ui.sheet.hidden,true);assert.equal(reveals,count);assert.equal(ui.sheet.querySelectorAll('.track-row').length,0);assert.match(ui.sheet.querySelector('.empty').textContent,/登录/);
@@ -69,7 +100,7 @@ test('logout leaves a private cloud playlist and ignores its late failed request
  let reject;const ui=setup(op=>op==='userPlaylists'?{playlist:[list('private','7')]}:op==='playlist'?new Promise((_r,j)=>{reject=j;}):{result:[],playlists:[list('public','99')]});ui.host.show=()=>{ui.sheet.hidden=false;};await flush();ui.change({loggedIn:true,userId:'7'});await flush();const opening=ui.cloud.children[0].click();await flush();assert.ok(reject);ui.change({loggedIn:false});await flush();reject(Error('旧账号请求失效'));await opening;assert.equal(ui.sheet.querySelector('.netease-loading'),null);assert.equal(ui.sheet.querySelectorAll('.netease-card').length,1);assert.equal(ui.sheet.querySelectorAll('.netease-error').length,0);
 });
 test('a late initial signed-in status refreshes an already opened guest FM page',async()=>{
- let release;const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:{data:[{id:8,name:'恢复账号FM'}]},()=>new Promise(r=>{release=r;}));ui.host.show=()=>{ui.sheet.hidden=false;};await ui.views.open('私人 FM');assert.match(ui.sheet.querySelector('.empty').textContent,/登录/);release({loggedIn:true,userId:'8'});await flush();assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:8');assert.equal(ui.sheet.querySelector('.netease-loading'),null);
+ let release;const ui=setup(op=>op==='userPlaylists'?{playlist:[]}:{data:[{id:8,name:'恢复账号FM',dt:120000}]},()=>new Promise(r=>{release=r;}));ui.host.show=()=>{ui.sheet.hidden=false;};await ui.views.open('私人 FM');assert.match(ui.sheet.querySelector('.empty').textContent,/登录/);release({loggedIn:true,userId:'8'});await flush();assert.equal(ui.sheet.querySelector('.track-row').dataset.key,'online:8');assert.equal(ui.sheet.querySelector('.netease-loading'),null);
 });
 test('local likes sit outside the cloud section, never import the special playlist and survive logout',async()=>{
  const ui=setup(op=>op==='userPlaylists'?{playlist:[{...list('10','7'),specialType:5},list('11','7')]}:{});

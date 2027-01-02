@@ -1,5 +1,9 @@
 'use strict';
 const {isTruncated}=require('./app/playback_navigation');
+function previewFlag(row){
+  return !!row.freeTrialInfo||!!row.trialInfo||
+    (row.freeTrialPrivilege?.resConsumable===true&&row.freeTrialPrivilege?.userConsumable===false);
+}
 const QUALITY_LEVELS=['standard','higher','exhigh','lossless','hires'];
 function normalizeQuality(value='standard'){
   if(!QUALITY_LEVELS.includes(value))throw Error('无效音质');return value;
@@ -29,7 +33,7 @@ function createSourceAvailability({json, getBases, trusted, now=Date.now, getAut
       let url=row.url;
       if(typeof url==='string'&&url.startsWith('http://')){try{if(/(^|\.)music\.126\.net$/.test(new URL(url).hostname))url=url.replace(/^http:/,'https:');}catch{url=null;}}
       if(row.code!=null&&Number(row.code)!==200)url=null;
-      const trial=!!row.freeTrialInfo||!!row.trialInfo||isTruncated(Number(row.time)/1000,expectedSeconds)||row.freeTrialPrivilege?.resConsumable===true&&row.freeTrialPrivilege?.userConsumable===false;
+      const trial=previewFlag(row)||isTruncated(Number(row.time)/1000,expectedSeconds);
       const available=!trial&&trusted(url),trialAvailable=trial&&trusted(url),segment=row.freeTrialInfo||row.trialInfo;
       const span=segment?Number(segment.end)-Number(segment.start):0;
       const trialSeconds=Number.isFinite(span)&&span>0?Math.min(600,span<=600?span:span/1000):0;
@@ -105,7 +109,36 @@ function createSourceAvailability({json, getBases, trusted, now=Date.now, getAut
     }
     return unique.map(id=>found.get(id));
   }
+  // Discovery must not turn an unknown result into a recommendation. Only
+  // inspect the current account's metadata, without opening any audio stream.
+  async function recommendations(tracks,quality='standard'){
+    const ctx=context(),level=normalizeQuality(quality);
+    if(!ctx.auth?.enabled||!authLookup||!tracks.length)return [];
+    const accepted=new Set();
+    let cursor=0;
+    async function worker(){
+      while(cursor<tracks.length&&context().key===ctx.key){
+        const {id,seconds}=tracks[cursor++];
+        if(!Number.isFinite(seconds)||seconds<=0)continue;
+        try{
+          const reply=await authLookup(id,level);
+          if(reply?.code!==200||!Array.isArray(reply.data))continue;
+          const row=reply.data.find(r=>r&&String(r.id)===id);
+          if(!row||row.code!==200||previewFlag(row)||!row.url)continue;
+          const uri=new URL(row.url);
+          if(uri.protocol==='http:'&&/(^|\.)music\.126\.net$/.test(uri.hostname))uri.protocol='https:';
+          if(!trusted(uri.href))continue;
+          const length=Number(row.time)/1000;
+          if(!Number.isFinite(length)||length<=0||isTruncated(length,seconds)||isTruncated(seconds,length))continue;
+          accepted.add(id);
+        }catch{/* An error is not positive evidence of a complete track. */}
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(3,tracks.length)},worker));
+    return context().key===ctx.key?tracks.map(t=>t.id).filter(id=>accepted.has(id)):[];
+  }
   return {
+    recommendations,
     async resolve(id,signal,{quality='standard',expectedSeconds=0,confirmOnly=false}={}){
       return (await lookup([validID(id)],context(),signal,true,normalizeQuality(quality),expectedSeconds,confirmOnly))[0];
     },

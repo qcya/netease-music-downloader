@@ -147,6 +147,6 @@ function createOnlineMedia({fetchImpl=globalThis.fetch,metingFetchImpl=fetchImpl
    return {id:sid,found:false,lrc:'',translated_lrc:'',fromMemory:true};
   })();lyricPending.set(key,task);try{return await task;}finally{lyricPending.delete(key);}
  }
- return {open,handle,lyrics,stop,clearAvailability:()=>sources.clear(),availability:(ids,options)=>sources.check(ids,options),close(){stop();lyricCache.clear();sources.clear();},currentID:()=>current?.id||null,currentURL:()=>current?'music-preview://audio/'+current.token:null};
+ return {open,handle,lyrics,stop,recommendations:sources.recommendations,clearAvailability:()=>sources.clear(),availability:(ids,options)=>sources.check(ids,options),close(){stop();lyricCache.clear();sources.clear();},currentID:()=>current?.id||null,currentURL:()=>current?'music-preview://audio/'+current.token:null};
 }
 module.exports={createOnlineMedia};

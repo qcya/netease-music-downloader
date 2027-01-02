@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('musicBridge', Object.freeze({
   accountLogout:()=>ipcRenderer.invoke('account:logout'),
   onAccountStatus:cb=>{const f=(_e,state)=>cb(state);ipcRenderer.on('account:status',f);return()=>ipcRenderer.removeListener('account:status',f);},
   openReleasePage:()=>ipcRenderer.invoke('app:release-page'),
+  checkRecommendations:tracks=>ipcRenderer.invoke('music:recommendations',tracks),
   mediaAvailability:(ids,options)=>ipcRenderer.invoke('music:availability',ids,options),
   discovery:options=>ipcRenderer.invoke('discovery:get',options),
   discoveryPlaylist:id=>ipcRenderer.invoke('discovery:playlist',id),
